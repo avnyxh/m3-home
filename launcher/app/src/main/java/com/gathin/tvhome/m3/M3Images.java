@@ -157,7 +157,7 @@ public final class M3Images {
     static Bitmap logoTile(Bitmap logo, int w, int h, float fw, float fh) {
         Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         android.graphics.Canvas c = new android.graphics.Canvas(out);
-        c.drawColor(logoLight(logo) ? 0xFF24262B : 0xFFEDEEF2);
+        c.drawColor(logoLight(logo) ? 0xFF24262B : M3Style.SOFT_WHITE);
         drawFitted(c, logo, w / 2f, h / 2f, w * fw, h * fh);
         return out;
     }
@@ -165,8 +165,9 @@ public final class M3Images {
     static void drawFitted(android.graphics.Canvas c, Bitmap logo, float cx, float cy, float bw, float bh) {
         float s = Math.min(bw / logo.getWidth(), bh / logo.getHeight());
         float lw = logo.getWidth() * s, lh = logo.getHeight() * s;
-        c.drawBitmap(logo, null, new android.graphics.RectF(cx - lw / 2, cy - lh / 2, cx + lw / 2, cy + lh / 2),
-                new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG | android.graphics.Paint.FILTER_BITMAP_FLAG));
+        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG | android.graphics.Paint.FILTER_BITMAP_FLAG);
+        p.setColorFilter(M3Style.SOFT);
+        c.drawBitmap(logo, null, new android.graphics.RectF(cx - lw / 2, cy - lh / 2, cx + lw / 2, cy + lh / 2), p);
     }
 
     static boolean logoLight(Bitmap b) { return luminance(b) > 150; }
@@ -236,8 +237,28 @@ public final class M3Images {
         return weight > 0 ? lum / weight : 128;
     }
 
+    /** Before a name: a tile with that name on it, for a channel without a picture. */
+    static final String NAME = "name:";
+
+    private static Bitmap nameTile(String name, int w, int h) {
+        Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas c = new android.graphics.Canvas(out);
+        c.drawColor(0xFF24262B);
+        android.text.TextPaint t = new android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        t.setTypeface(M3Style.flex(760, 112));
+        t.setTextSize(h * .15f);
+        t.setColor(M3Style.SOFT_WHITE);
+        android.text.StaticLayout l = android.text.StaticLayout.Builder.obtain(name, 0, name.length(), t, Math.round(w * .8f))
+                .setAlignment(android.text.Layout.Alignment.ALIGN_CENTER).setMaxLines(2)
+                .setEllipsize(android.text.TextUtils.TruncateAt.END).build();
+        c.translate(w * .1f, (h - l.getHeight()) / 2f);
+        l.draw(c);
+        return out;
+    }
+
     private static Bitmap decode(String url, int w, int h, Bitmap.Config colours) {
         try {
+            if (url.startsWith(NAME)) return nameTile(url.substring(NAME.length()), w, h);
             byte[] data = bytes(url);
             if (data == null) return null;
             BitmapFactory.Options o = new BitmapFactory.Options();

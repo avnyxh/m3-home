@@ -69,6 +69,8 @@ public class M3Home extends Activity {
     private static final int FULL_H = 368;
     private static final String PERM = "android.permission.READ_TV_LISTINGS";
     private static final long REBUILD_MS = 60 * 60 * 1000L;
+    /** A kept page with a row missing is made again after this long. */
+    private static final long GAPS_REBUILD_MS = 10 * 60 * 1000L;
     /** The Live tab says what is on: read again when Home comes back after this long. */
     private static final long LIVE_REBUILD_MS = 2 * 60 * 1000L;
     /** Genre tile shapes, in turn: cookie, clover, burst, soft square, flower, wavy circle. {lobes, depth} */
@@ -140,13 +142,29 @@ public class M3Home extends Activity {
     private TextView holdHint;
     private long pagedAt;
     private RecyclerView rowsRv;
-    private final List<Row> rows = new ArrayList<>();
+    /** One page of rows. A tab's page is kept while another shows, so going back to it has nothing to load. */
+    private static final class Page {
+        final List<Row> rows = new ArrayList<>();
+        final long built = System.currentTimeMillis();
+        /** What another app may have changed meanwhile: read again, quietly, when the page comes back. */
+        final List<Runnable> again = new ArrayList<>();
+        /** The page this one replaces: its rows stand in until the new ones are read. */
+        Page before;
+        /** The rows addMany() put here, together. */
+        List<Row> many;
+        /** A row had nothing, perhaps for want of a network: worth asking again sooner. */
+        boolean gaps;
+        volatile boolean kept;
+    }
+    private final Page[] pages = new Page[TABS.length];
+    private volatile Page page = new Page();
+    /** The rows of the page on screen. */
+    private List<Row> rows = page.rows;
     private final RowsAdapter rowsAdapter = new RowsAdapter();
     private final RecyclerView.RecycledViewPool pool = new RecyclerView.RecycledViewPool();
 
     private int tab = 0, focusedRow = -1;
     /** Goes up with every page built: work for an earlier one is dropped. */
-    private volatile int generation;
     private Item genre;            // non-null while a genre's rows are shown
     /** genre is this while the search page is open: its field sits in the hero card, results fill the rows. */
     private final Item SEARCH = new Item();
@@ -154,7 +172,6 @@ public class M3Home extends Activity {
     private LinearLayout heroMetaRow;
     private String lastQuery;
     private final Runnable searchRun = () -> runSearch(false);
-    private long lastBuild = 0;
     private Item heroItem;
     /** The row the hero's title came from: Left and Right at the ends of its buttons page through it. */
     private Row heroRow;
@@ -200,7 +217,7 @@ public class M3Home extends Activity {
     private int heroPage;
     private WaveProgress heroWave;
     /** Title cards drawn with their logo, by artwork, logo and size. */
-    private final android.util.LruCache<String, Bitmap> titleArt = new android.util.LruCache<String, Bitmap>(10 * 1024 * 1024) {
+    private final android.util.LruCache<String, Bitmap> titleArt = new android.util.LruCache<String, Bitmap>(24 * 1024 * 1024) {
         @Override protected int sizeOf(String k, Bitmap b) { return b.getAllocationByteCount(); }
     };
     /** Continue watching turns its page every 10 s while nobody is on its buttons. */
@@ -240,6 +257,7 @@ public class M3Home extends Activity {
         M3Style.init(this);
         readSettings();
         M3Images.init(this);
+        M3Live.watch(this);
         buildUi();
         takeExtras(getIntent());
         inputsAsked = savedInstanceState == null && ACTION_INPUTS.equals(getIntent().getAction());
@@ -266,15 +284,15 @@ public class M3Home extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (ACTION_INPUTS.equals(intent.getAction())) { inputsAsked = true; return; }   // onResume opens the menu
-        if (takeExtras(intent)) { selectTab(tab, true); return; }
+        if (takeExtras(intent)) { rebuild(); return; }
         // Home pressed while on Home: back to the top of For you.
-        if (tab != 0 || genre != null) selectTab(0, true); else scrollTop();
+        if (tab != 0 || genre != null) selectTab(0, false); else scrollTop();
     }
 
     @Override
     public void onRequestPermissionsResult(int code, @NonNull String[] p, @NonNull int[] r) {
         if (code == ASK_BLUETOOTH) bluetoothAnswered(r);
-        else selectTab(tab, true);
+        else rebuild();
     }
 
     @Override
@@ -301,10 +319,10 @@ public class M3Home extends Activity {
             main.post(() -> {
                 boolean changed = nuvioSeen != null && !nuvio.equals(nuvioSeen);
                 nuvioSeen = nuvio;
-                if (changed && inFront) selectTab(tab, true);
+                if (changed) { if (inFront) rebuild(); else dropPages(); }
             });
         });
-        if (appsDirty || System.currentTimeMillis() - lastBuild > (tab == 3 && genre == null ? LIVE_REBUILD_MS : REBUILD_MS)) { appsDirty = false; selectTab(tab, true); }
+        if (appsDirty || System.currentTimeMillis() - page.built > (tab == 3 && genre == null ? LIVE_REBUILD_MS : REBUILD_MS)) { appsDirty = false; selectTab(tab, true); }
         else refreshContinueWatching();
         // Coming back with the tabs focused: make sure no row is left part-scrolled over the hero.
         main.postDelayed(() -> {
@@ -327,7 +345,8 @@ public class M3Home extends Activity {
         if (nowPlaying != null) nowPlaying.stop();
         // Whatever is still on its way finds nobody here, and nothing keeps this screen in memory.
         root.getViewTreeObserver().removeOnGlobalFocusChangeListener(focusListener);
-        generation++;
+        dropPages();
+        page = new Page();
         bgGen++;
         main.removeCallbacksAndMessages(null);
         if (heroColorAnim != null) heroColorAnim.cancel();
@@ -395,7 +414,7 @@ public class M3Home extends Activity {
         if (keyCode == KeyEvent.KEYCODE_BACK) {
             // Home never closes. Back leaves a genre, then walks up to the tabs.
             if (genre != null) {
-                selectTab(tab, true);
+                selectTab(tab, false);
                 scrollTop();
             } else if (!(getCurrentFocus() instanceof TabView)) {
                 scrollTop();
@@ -605,6 +624,7 @@ public class M3Home extends Activity {
         titleBox.addView(heroTitle, new FrameLayout.LayoutParams(-1, -1));
         heroLogo = new android.widget.ImageView(this);
         heroLogo.setScaleType(android.widget.ImageView.ScaleType.FIT_XY);   // sized to the logo's own shape
+        heroLogo.setColorFilter(M3Style.SOFT);
         heroLogo.setVisibility(View.GONE);
         titleBox.addView(heroLogo, new FrameLayout.LayoutParams(0, 0, Gravity.BOTTOM | Gravity.START));
         LinearLayout metaRow = new LinearLayout(this);
@@ -1181,8 +1201,44 @@ public class M3Home extends Activity {
 
     // ------------------------------------------------------------------ tabs and rows
 
+    /** Every page again: what they were made from has changed. */
+    private void rebuild() {
+        dropPages();
+        selectTab(tab, true);
+    }
+
+    private void dropPages() {
+        for (int i = 0; i < pages.length; i++) {
+            if (pages[i] != null) pages[i].kept = false;
+            pages[i] = null;
+        }
+    }
+
+    /** Reads again what other apps may have changed on this page. Only what differs is redrawn. */
+    private void readAgain() {
+        for (Runnable a : new ArrayList<>(page.again)) a.run();
+    }
+
+    /** Neither on screen nor kept for later. */
+    private boolean gone(Page p) { return p != page && !p.kept; }
+
+    /** The programme on now, for the Live tab's rows. */
+    private void noteLive() {
+        Item now = liveNow();
+        liveKey = now == null ? null : now.title + "|" + now.meta;
+        onNowPkg = now == null ? null : nowPlaying.pkg;
+        onNow = now;
+    }
+
+    private volatile Item onNow;
+    private volatile String onNowPkg;
+
+    /** Shows tab t. force: reads it all again, even when its page is kept. */
     private void selectTab(int t, boolean force) {
-        if (t == tab && !force && lastBuild > 0 && genre == null) return;
+        Page old = pages[t];
+        if (t == tab && !force && old != null && old == page && genre == null) return;
+        boolean back = !force && old != null
+                && System.currentTimeMillis() - old.built < (old.gaps ? GAPS_REBUILD_MS : REBUILD_MS);
         if (t != tab || genre != null) {              // the new page's rows ease in
             rowsRv.animate().cancel();
             rowsRv.setAlpha(0f);
@@ -1194,7 +1250,28 @@ public class M3Home extends Activity {
         for (TabView v : tabViews) v.paint();
         // Room under the last row. App rows are low: with less, the last one can't reach the top and the one above is cut.
         rowsRv.setPadding(0, 0, 0, u(t == APPS_TAB ? 540 - HERO_TOP - 104 : 220));
-        int gen = beginRows();
+        if (t == 3) noteLive();
+        if (back) {
+            showPage(old);
+            endRows();
+            if (t == 0) {
+                heroPage = 0;
+                if (continueRow.items != null) {
+                    rebuildContinue();
+                    if (!continueRow.items.isEmpty()) setHero(continueRow.items.get(0), continueRow);
+                }
+                loadContinue(page, true);
+            }
+            if (heroItem == null) firstHero();
+            if (heroItem == null) tabHero(t);         // else the last title stays until this one's picture is ready
+            readAgain();
+            return;
+        }
+        Page gen = beginRows();
+        gen.before = old;
+        if (old != null) old.kept = false;
+        gen.kept = true;
+        pages[t] = gen;
         boolean xp = M3Data.hasXperience(this);
         switch (t) {
             case 0:
@@ -1238,12 +1315,10 @@ public class M3Home extends Activity {
             case 3: {
                 // What's on now in a Live TV app (Sparkle reports programme, channel and description), then the
                 // channels and games the Live TV apps publish (M3Live). Selecting one tunes it.
-                Item onNow = liveNow();
-                liveKey = onNow == null ? null : onNow.title + "|" + onNow.meta;
-                String nowPkg = onNow == null ? null : nowPlaying.pkg;
                 addMany(gen, M3Live.TITLES[M3Live.RECENT], M3Data.LAND, () -> {
                     List<Row> l = M3Live.rows(this);
-                    if (onNow != null && M3Data.opt(this, M3Live.KEYS[M3Live.RECENT], true)) M3Live.addOnNow(l, onNow, nowPkg);
+                    Item now = onNow;
+                    if (now != null && M3Data.opt(this, M3Live.KEYS[M3Live.RECENT], true)) M3Live.addOnNow(l, now, onNowPkg);
                     return l;
                 });
                 add(gen, "Live TV apps", M3Data.FEATURE, () -> {
@@ -1269,7 +1344,15 @@ public class M3Home extends Activity {
                     return out;
                 });
         }
+        gen.before = null;
         endRows();
+        tabHero(t);
+        firstHero();                                  // rows carried over from the page before
+    }
+
+    /** The hero before any title is in it. */
+    private void tabHero(int t) {
+        boolean xp = M3Data.hasXperience(this);
         if (t >= 3) {                       // Live and Apps start on a plain background
             backdropUrl = null;
             main.removeCallbacks(heroBackdrop);
@@ -1302,7 +1385,7 @@ public class M3Home extends Activity {
     }
 
     /** M3 Home's own rows first, those the add-on has; then the rest of the add-on's rows, in its order. */
-    private void addPicks(int gen, int t) {
+    private void addPicks(Page gen, int t) {
         java.util.Set<String> skip = new java.util.HashSet<>(FOR_YOU_IDS);
         String type = t == 1 ? "movie" : "series";
         String[][] picks = picks(t);
@@ -1319,7 +1402,7 @@ public class M3Home extends Activity {
     }
 
     /** Only the add-on's rows, in its order. M3 Home's rows when the add-on can't be read. */
-    private void addOwnOrder(int gen, int t) {
+    private void addOwnOrder(Page gen, int t) {
         addOwn(gen, all -> all == null ? null : M3Data.forTab(all, t, java.util.Collections.emptySet(), OWN_ROWS_ALONE),
                 () -> { addPicks(gen, t); rowsAdapter.notifyDataSetChanged(); });
     }
@@ -1328,7 +1411,7 @@ public class M3Home extends Activity {
      * For you: the add-on's mixed lists (neither only movies nor only shows). An add-on with none of the lists For
      * you asks for by id gives its first few rows here too, so the page isn't left with apps alone.
      */
-    private void addOwnForYou(int gen) {
+    private void addOwnForYou(Page gen) {
         addOwn(gen, all -> {
             if (all == null) return null;
             java.util.Set<String> skip = new java.util.HashSet<>(FOR_YOU_IDS);
@@ -1341,23 +1424,29 @@ public class M3Home extends Activity {
     }
 
     /** Adds the rows pick chooses from the add-on's catalogs, where they stand now, once its manifest is read. */
-    private void addOwn(int gen, java.util.function.Function<List<M3Data.Catalog>, List<M3Data.Catalog>> pick, Runnable unread) {
+    private void addOwn(Page gen, java.util.function.Function<List<M3Data.Catalog>, List<M3Data.Catalog>> pick, Runnable unread) {
         Row placeholder = new Row("From your add-on", M3Data.TITLE);
-        rows.add(placeholder);
+        gen.rows.add(placeholder);
         M3Work.run(M3Work.DATA, () -> {
-            if (gen != generation) return;
+            if (gone(gen)) return;
             List<M3Data.Catalog> got = pick.apply(M3Data.catalogs(this));
             main.post(() -> {
-                if (gen != generation) return;
-                int at = rows.indexOf(placeholder);
+                if (gone(gen)) return;
+                int at = gen.rows.indexOf(placeholder);
                 if (at < 0) return;
-                rows.remove(at);
-                rowsAdapter.notifyItemRemoved(at);
-                if (got == null) { if (unread != null) unread.run(); return; }
+                gen.rows.remove(at);
+                if (gen == page) rowsAdapter.notifyItemRemoved(at);
+                if (got == null) {
+                    gen.gaps = true;
+                    if (unread == null) return;
+                    if (gen == page) unread.run();
+                    else { gen.kept = false; pages[java.util.Arrays.asList(pages).indexOf(gen)] = null; }   // made afresh next time
+                    return;
+                }
                 List<Row> added = new ArrayList<>();
                 for (M3Data.Catalog c : got) added.add(new Row(c.name, M3Data.TITLE));
-                rows.addAll(at, added);
-                rowsAdapter.notifyItemRangeInserted(at, added.size());
+                gen.rows.addAll(at, added);
+                if (gen == page) rowsAdapter.notifyItemRangeInserted(at, added.size());
                 for (int i = 0; i < got.size(); i++) {
                     M3Data.Catalog c = got.get(i);
                     loadTitles(gen, added.get(i), c.type, c.id, 0);
@@ -1368,7 +1457,7 @@ public class M3Home extends Activity {
 
     /** A genre's movie and show rows, opened from its tile. Back returns to the tab. */
     private void openGenre(Item g) {
-        int gen = beginRows();
+        Page gen = beginRows();
         genre = g;
         showSearchUi(false);
         String k = g.genre, name = g.title;
@@ -1465,7 +1554,7 @@ public class M3Home extends Activity {
         String q = searchField.getText().toString().trim();
         if (!force && q.equals(lastQuery)) return;
         lastQuery = q;
-        int gen = beginRows();
+        Page gen = beginRows();
         if (q.length() >= 2) {
             add(gen, "Apps", M3Data.APP, () -> M3Data.searchApps(this, q));
             add(gen, "Movies", M3Data.TITLE, () -> M3Data.search(this, "movie", q));
@@ -1488,14 +1577,18 @@ public class M3Home extends Activity {
         if (im != null) im.hideSoftInputFromWindow(searchField.getWindowToken(), 0);
     }
 
-    private int beginRows() {
-        int gen = ++generation;
-        lastBuild = System.currentTimeMillis();
-        rows.clear();
+    private Page beginRows() {
+        Page p = new Page();
+        showPage(p);
+        return p;
+    }
+
+    private void showPage(Page p) {
+        page = p;
+        rows = p.rows;
         focusedRow = -1;
         heroItem = null;
         heroRow = null;
-        return gen;
     }
 
     private void endRows() {
@@ -1507,31 +1600,38 @@ public class M3Home extends Activity {
 
     private static List<Item> top(List<Item> l, int n) { return l.size() > n ? new ArrayList<>(l.subList(0, n)) : l; }
 
-    private Row add(int gen, String title, int kind, Supplier<List<Item>> load) {
+    /** A row at the end of the page, with what it held on the page before until it is read. */
+    private static Row newRow(Page p, String title, int kind) {
         Row r = new Row(title, kind);
-        rows.add(r);
+        if (p.before != null)
+            for (Row o : p.before.rows) if (o.kind == kind && o.title.equals(title)) { r.items = o.items; break; }
+        p.rows.add(r);
+        return r;
+    }
+
+    private Row add(Page gen, String title, int kind, Supplier<List<Item>> load) {
+        Row r = newRow(gen, title, kind);
         load(gen, r, load);
+        gen.again.add(() -> load(gen, r, load));
         return r;
     }
 
     /** A row of the add-on's titles; most: how many at most, 0 for all. */
-    private Row addTitles(int gen, String title, String type, String catalog, int most) {
-        Row r = new Row(title, M3Data.TITLE);
-        rows.add(r);
+    private Row addTitles(Page gen, String title, String type, String catalog, int most) {
+        Row r = newRow(gen, title, M3Data.TITLE);
         loadTitles(gen, r, type, catalog, most);
         return r;
     }
 
-    private void loadTitles(int gen, Row r, String type, String catalog, int most) {
+    private void loadTitles(Page gen, Row r, String type, String catalog, int most) {
         loadSaved(gen, r, () -> M3Data.fresh(this, type, catalog), cached -> {
             List<Item> l = M3Data.xperience(this, type, catalog, cached);
             return most > 0 ? top(l, most) : l;
         });
     }
 
-    private void addGenres(int gen, String title) {
-        Row r = new Row(title, M3Data.GENRE);
-        rows.add(r);
+    private void addGenres(Page gen, String title) {
+        Row r = newRow(gen, title, M3Data.GENRE);
         loadSaved(gen, r, () -> M3Data.genresFresh(this), cached -> M3Data.genres(this, cached));
     }
 
@@ -1539,15 +1639,15 @@ public class M3Home extends Activity {
      * Shows a row's saved copy at once, whatever its age. An old one is then fetched again behind every other row's
      * saved copy, and takes its place, unless it's the same or you are on that row by then.
      */
-    private void loadSaved(int gen, Row r, java.util.function.BooleanSupplier fresh, java.util.function.Function<Boolean, List<Item>> read) {
+    private void loadSaved(Page gen, Row r, java.util.function.BooleanSupplier fresh, java.util.function.Function<Boolean, List<Item>> read) {
         M3Work.run(M3Work.DATA, () -> {
-            if (gen != generation) return;
+            if (gone(gen)) return;
             boolean done = fresh.getAsBoolean();
             List<Item> saved = read.apply(true);
             if (!saved.isEmpty()) main.post(() -> fill(gen, r, saved));
             if (done && !saved.isEmpty()) return;
             M3Work.run(M3Work.DATA, () -> {
-                if (gen != generation) return;
+                if (gone(gen)) return;
                 List<Item> now = null;
                 try {
                     now = read.apply(false);
@@ -1569,9 +1669,9 @@ public class M3Home extends Activity {
     }
 
     /** Fills a row that is already in the list; takes it out when it has nothing. */
-    private void load(int gen, Row r, Supplier<List<Item>> load) {
+    private void load(Page gen, Row r, Supplier<List<Item>> load) {
         M3Work.run(M3Work.DATA, () -> {
-            if (gen != generation) return;
+            if (gone(gen)) return;
             List<Item> items = null;
             try {
                 items = load.get();
@@ -1582,46 +1682,76 @@ public class M3Home extends Activity {
         });
     }
 
-    private void fill(int gen, Row r, List<Item> items) {
-        if (gen != generation) return;
-        int i = rows.indexOf(r);
-        if (i < 0) return;
+    private void fill(Page p, Row r, List<Item> items) {
+        if (gone(p)) return;
+        int i = p.rows.indexOf(r);
+        if (i < 0 || items == null && r.items != null) return;       // couldn't be read this time: keep what's there
         if (items == null || items.isEmpty()) {
-            rows.remove(i);
-            rowsAdapter.notifyItemRemoved(i);
-        } else {
-            r.items = items;
-            rowsAdapter.notifyItemChanged(i);
-            if (heroItem == null || i == 0) maybeFirstHero();
+            p.gaps = true;
+            p.rows.remove(i);
+            if (p == page) rowsAdapter.notifyItemRemoved(i);
+            return;
         }
+        if (r.items == null || !M3Data.sameItems(r.items, items)) {
+            if (r.items != null && p == page && onRow(r)) return;    // not under your focus
+            r.items = items;
+            if (p == page) rowsAdapter.notifyItemChanged(i);
+        }
+        if (p == page && (heroItem == null || i == 0)) maybeFirstHero();
     }
 
-    private void addMany(int gen, String title, int kind, Supplier<List<Row>> load) {
-        Row placeholder = new Row(title, kind);
-        rows.add(placeholder);
-        M3Work.run(M3Work.DATA, () -> {
-            if (gen != generation) return;
-            List<Row> read = new ArrayList<>();
+    /** Rows that are read together, at the end of the page for now. */
+    private void addMany(Page p, String title, int kind, Supplier<List<Row>> load) {
+        int at = p.rows.size();
+        p.many = new ArrayList<>();
+        if (p.before != null && p.before.many != null) p.many.addAll(p.before.many);
+        if (p.many.isEmpty()) p.many.add(new Row(title, kind));
+        p.rows.addAll(p.many);
+        Runnable read = () -> M3Work.run(M3Work.DATA, () -> {
+            if (gone(p)) return;
+            List<Row> l = null;
             try {
-                read = load.get();
+                l = load.get();
             } finally {
-                List<Row> got = read;
-                main.post(() -> {
-                    if (gen != generation) return;
-                    int i = rows.indexOf(placeholder);
-                    if (i < 0) return;
-                    rows.remove(i);
-                    rows.addAll(i, got);
-                    rowsAdapter.notifyDataSetChanged();
-                    maybeFirstHero();
-                });
+                List<Row> got = l;
+                main.post(() -> fillMany(p, at, got));
             }
         });
+        read.run();
+        p.again.add(read);
+    }
+
+    private void fillMany(Page p, int at, List<Row> read) {
+        if (gone(p)) return;
+        boolean loading = p.many.size() == 1 && p.many.get(0).items == null;
+        if (read == null && !loading) return;         // couldn't be read this time: keep what's there
+        List<Row> got = read == null ? new ArrayList<>() : read;
+        if (!M3Data.sameRows(p.many, got)) {
+            if (p == page && !loading && getCurrentFocus() instanceof Card) return;     // not under your focus
+            p.rows.removeAll(p.many);
+            p.rows.addAll(Math.min(at, p.rows.size()), got);
+            p.many = got;
+            if (p == page) {
+                rowsAdapter.notifyDataSetChanged();
+                if (heroRow != null && !p.rows.contains(heroRow)) {    // what the hero showed is no longer here
+                    heroItem = null;
+                    heroRow = null;
+                    maybeFirstHero();
+                    if (heroItem == null) { heroButtons.setVisibility(View.INVISIBLE); tabHero(tab); }
+                }
+            }
+        }
+        if (p == page && heroItem == null) maybeFirstHero();
     }
 
     /** Before anything is focused, the hero shows the first title of the first loaded row. */
     private void maybeFirstHero() {
-        if (getCurrentFocus() instanceof Card || genre == SEARCH) return;
+        if (!(getCurrentFocus() instanceof Card)) firstHero();
+    }
+
+    /** The same on a page just opened, where the focus may still be on a card of the last one. */
+    private void firstHero() {
+        if (genre == SEARCH) return;
         // On For you the hero belongs to Continue watching, unless Nuvio has nothing in it.
         if (tab == 0 && genre == null && (continueRow.items == null || !continueRow.items.isEmpty())) return;
         for (Row r : rows)
@@ -1629,7 +1759,7 @@ public class M3Home extends Activity {
     }
 
     private void refreshContinueWatching() {
-        if (tab == 0 && genre == null) loadContinue(generation, true);
+        if (tab == 0 && genre == null) loadContinue(page, true);
     }
 
     // ------------------------------------------------------------------ now playing
@@ -1701,7 +1831,7 @@ public class M3Home extends Activity {
                 && (searchField == null || searchField.getVisibility() != View.VISIBLE)) {
             Item now = liveNow();
             String k = now == null ? null : now.title + "|" + now.meta;
-            if (!java.util.Objects.equals(k, liveKey)) selectTab(3, true);
+            if (!java.util.Objects.equals(k, liveKey)) { noteLive(); readAgain(); }
             return;
         }
         if (tab != 0 || genre != null || continueRow.items == null && !on) return;
@@ -1843,7 +1973,7 @@ public class M3Home extends Activity {
             c.drawRoundRect(box, size * .1f, size * .1f, cp);
         } else if (M3Images.logoDark(logo)) {        // a dark logo needs a light tile; the rest sit on the field
             Paint tile = new Paint(Paint.ANTI_ALIAS_FLAG);
-            tile.setColor(0xFFEDEEF2);
+            tile.setColor(M3Style.SOFT_WHITE);
             c.drawRoundRect(box, size * .16f, size * .16f, tile);
             M3Images.drawFitted(c, logo, box.centerX(), box.centerY(), bw * .7f, size * .6f);
         } else {
@@ -1853,11 +1983,11 @@ public class M3Home extends Activity {
     }
 
     /** Nuvio's Continue watching, shown one title at a time in the hero card. */
-    private void loadContinue(int gen, boolean keepPage) {
+    private void loadContinue(Page gen, boolean keepPage) {
         M3Work.run(M3Work.DATA, () -> {
             List<Item> l = M3Data.nuvioContinue(this);
             main.post(() -> {
-                if (gen != generation || tab != 0 || genre != null) return;
+                if (gen != page || tab != 0 || genre != null) return;
                 Item shown = heroItem;
                 watchItems = l;
                 rebuildContinue();
@@ -2343,7 +2473,7 @@ public class M3Home extends Activity {
 
     /** OK on a card or Play: in-launcher actions first, else the item's intent. */
     private void open(Item it, Intent i) {
-        if ("apps".equals(it.action)) { selectTab(APPS_TAB, true); tabViews.get(APPS_TAB).requestFocus(); return; }
+        if ("apps".equals(it.action)) { selectTab(APPS_TAB, false); tabViews.get(APPS_TAB).requestFocus(); return; }
         if ("genre".equals(it.action)) { openGenre(it); return; }
         if (i != null) launch(i);
     }
@@ -2398,7 +2528,7 @@ public class M3Home extends Activity {
         TabView(Context c, int index) {
             super(c);
             this.index = index;
-            switchTo = () -> { if (tab != index || genre != null) selectTab(index, true); };
+            switchTo = () -> { if (tab != index || genre != null) selectTab(index, false); };
             setText(TABS[index]);
             setTextSize(TypedValue.COMPLEX_UNIT_PX, u(14));
             setGravity(Gravity.CENTER);
@@ -2412,7 +2542,7 @@ public class M3Home extends Activity {
                 if (has) main.postDelayed(switchTo, 240);
                 if (has && rowsRv.computeVerticalScrollOffset() != 0) { focusedRow = -1; snapTo(0); }
             });
-            setOnClickListener(v -> selectTab(index, true));
+            setOnClickListener(v -> selectTab(index, false));
             paint();
         }
 
@@ -2860,10 +2990,12 @@ public class M3Home extends Activity {
                 int size = getLayoutParams().width;
                 loadPicture(it.wide, size, size, b -> { if (shape == fresh) fresh.setBitmap(b); });
             } else if (kind == M3Data.CIRCLE) {
+                appImage.setColorFilter(it.icon != null ? M3Style.SOFT : null);
                 appImage.setImageDrawable(it.icon != null ? it.icon : cookie(44));
                 appImage.setImageTintList(null);
                 appImage.setScaleType(it.icon != null ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER);
             } else {
+                appImage.setColorFilter(it.icon != null ? M3Style.SOFT : null);
                 setBackground(it.icon != null && it.banner && kind != M3Data.FEATURE ? null : tile);
                 if (it.icon != null) {
                     appImage.setImageDrawable(it.icon);
@@ -3010,12 +3142,13 @@ public class M3Home extends Activity {
             float s = Math.min(w * .56f / logo.getWidth(), h * .34f / logo.getHeight());
             float lw = logo.getWidth() * s, lh = logo.getHeight() * s;
             p.setShadowLayer(h * .05f, 0, 0, Color.argb(150, 0, 0, 0));
+            p.setColorFilter(M3Style.SOFT);
             c.drawBitmap(logo, null, new android.graphics.RectF(pad, h - pad - lh, pad + lw, h - pad), p);
         } else {
             android.text.TextPaint t = new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
             t.setTypeface(M3Style.flex(900, 118));
             t.setTextSize(h * .16f);
-            t.setColor(Color.WHITE);
+            t.setColor(M3Style.SOFT_WHITE);
             t.setShadowLayer(h * .05f, 0, 0, Color.argb(150, 0, 0, 0));
             String name = title == null ? "" : title;
             int room = Math.round(w - 2 * pad);
@@ -3174,6 +3307,7 @@ public class M3Home extends Activity {
             };
             cards.setLayoutManager(new LinearLayoutManager(parent.getContext(), LinearLayoutManager.HORIZONTAL, false));
             cards.setRecycledViewPool(pool);
+            for (int k : new int[]{M3Data.TITLE, M3Data.GRID, M3Data.LAND}) pool.setMaxRecycledViews(k, 18);   // a screenful
             cards.setItemAnimator(null);
             cards.setHasFixedSize(true);
             cards.setClipChildren(false);

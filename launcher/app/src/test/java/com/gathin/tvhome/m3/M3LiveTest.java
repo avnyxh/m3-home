@@ -39,6 +39,42 @@ public class M3LiveTest {
         assertEquals(-1, M3Live.progress(0, 0, 50), 0);
     }
 
+    private static final long H = 3600_000L;
+
+    @Test
+    public void lastNightsGamesAreOver() {
+        assertFalse(M3Live.over(0, 0, "Channel  ·  NFL", 4 * H));
+        assertTrue(M3Live.over(0, 0, "Channel  ·  NFL", 6 * H));
+        assertTrue(M3Live.over(0, 0, null, 6 * H));
+        assertFalse(M3Live.over(0, 0, "Channel  ·  International Cricket", 8 * H));   // a whole day's play
+        assertTrue(M3Live.over(0, 0, "Channel  ·  International Cricket", 10 * H));
+    }
+
+    @Test
+    public void anEndTimeDecidesWhenThereIsOne() {
+        assertFalse(M3Live.over(9 * H, 0, "Channel", 8 * H));
+        assertTrue(M3Live.over(9 * H, 8 * H, "Channel", 9 * H));
+    }
+
+    @Test
+    public void aGameOnAChannelHasNoTimesOfItsOwn() {
+        assertEquals(9 * H, M3Live.end("TLC  ·  Until 11:00 pm", 9 * H));
+        assertEquals(0, M3Live.end("SPORTS GRID", 9 * H));      // left over from the programme before the game
+    }
+
+    @Test
+    public void aGameKeepsItsFirstTimeUntilItGoes() {
+        java.util.Map<String, Long> t = M3Live.since(new java.util.HashMap<>(), java.util.Collections.singleton("a"), 1 * H);
+        t = M3Live.since(t, new java.util.HashSet<>(java.util.Arrays.asList("a", "b")), 2 * H);
+        assertEquals((Long) (1 * H), t.get("a"));
+        assertEquals((Long) (2 * H), t.get("b"));
+        t = M3Live.since(t, java.util.Collections.singleton("b"), 3 * H);
+        assertFalse(t.containsKey("a"));
+        t = M3Live.since(t, java.util.Collections.singleton("a"), 4 * H);
+        assertEquals((Long) (4 * H), t.get("a"));
+        assertEquals((Long) (1 * H), M3Live.since(t, java.util.Collections.singleton("a"), 1 * H).get("a"));   // the clock went back
+    }
+
     @Test
     public void theCardsTwoLines() {
         assertArrayEquals(new String[]{"TLC", "Until 11:00 pm"}, M3Live.lines("TLC  ·  Until 11:00 pm"));

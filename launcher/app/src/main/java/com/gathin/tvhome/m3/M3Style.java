@@ -40,6 +40,11 @@ public final class M3Style {
     /** Launcher setting: the page behind everything is pure black instead of a dark tint of the artwork's hue. */
     public static boolean pureBlack;
 
+    /** The brightest white on the page. Pure white glares on a TV in a dark room. */
+    public static final int SOFT_WHITE = 0xFFDEDCE2;
+    /** Brings the white in logos and app icons down to it; other colours keep their hue. */
+    public static final android.graphics.ColorFilter SOFT = new android.graphics.LightingColorFilter(SOFT_WHITE, 0);
+
     static { seed(252f); }
 
     public static void init(Context c) {
@@ -65,17 +70,17 @@ public final class M3Style {
         primary = hsl(h, .90f, .82f);
         onPrimary = hsl(h, .60f, .20f);
         primaryContainer = hsl(h, .42f, .32f);
-        onPrimaryContainer = hsl(h, .90f, .92f);
+        onPrimaryContainer = hsl(h, .80f, .88f);
         secondaryContainer = hsl(h, .18f, .28f);
-        onSecondaryContainer = hsl(h, .55f, .92f);
+        onSecondaryContainer = hsl(h, .45f, .88f);
         tertiary = hsl(t, .90f, .80f);
         tertiaryContainer = hsl(t, .50f, .30f);
         surface = pureBlack ? Color.BLACK : hsl(h, .14f, .06f);
         surfaceContainer = hsl(h, .12f, .105f);
         surfaceHigh = hsl(h, .10f, .15f);
         surfaceHighest = hsl(h, .09f, .20f);
-        onSurface = hsl(h, .20f, .92f);
-        onSurfaceVar = hsl(h, .10f, .78f);
+        onSurface = hsl(h, .20f, .87f);
+        onSurfaceVar = hsl(h, .10f, .74f);
         outline = hsl(h, .06f, .58f);
     }
 

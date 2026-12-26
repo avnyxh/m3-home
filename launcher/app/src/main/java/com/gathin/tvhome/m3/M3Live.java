@@ -19,7 +19,7 @@ import java.util.Map;
  * The Live tab's rows of channels and games: what the chosen Live TV apps publish to the home screen. Sparkle TV gives
  * the channels last watched, each with its logo. Nuvio + IPTV gives those, favourites and the games on now, each with
  * the programme and a card it has drawn. TiviMate publishes nothing. Read once when the tab is built, off the main
- * thread, a few cards from each: nothing here runs in the background.
+ * thread, a few cards from each. Between times it only notes when a game was first listed (watch()).
  */
 final class M3Live {
     private M3Live() { }
@@ -54,6 +54,88 @@ final class M3Live {
         return new String[]{p[0].trim(), p.length > 1 && !p[1].trim().isEmpty() ? p[1].trim() : null};
     }
 
+    /** How long a game without an end time counts as on: Nuvio + IPTV can go on listing it after a night in standby. */
+    private static final long GAME = 5 * 3600_000L, LONG_GAME = 9 * 3600_000L;
+    private static final java.util.regex.Pattern LONG_SPORT = java.util.regex.Pattern.compile(
+            "cricket|indian premier league|\\bipl\\b|big bash|sa20|golf|\\bpga|\\blpga|dp world tour|korn ferry|tennis|\\batp\\b|\\bwta\\b", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** Whether it has finished: past its end time or, without one, listed for longer than a game lasts. */
+    static boolean over(long end, long since, String text, long now) {
+        if (end > 0) return now >= end;
+        return now - since > (text != null && LONG_SPORT.matcher(text).find() ? LONG_GAME : GAME);
+    }
+
+    /**
+     * The end time to go by. A channel's card that turns into a game keeps the times of the programme before it; only a
+     * programme says "Until" after the channel's name.
+     */
+    static long end(String text, long end) { return lines(text)[1] == null ? 0 : end; }
+
+    /** When each card listed now was first listed. One that has gone is forgotten, so it starts afresh if it returns. */
+    static Map<String, Long> since(Map<String, ?> before, java.util.Set<String> listed, long now) {
+        Map<String, Long> out = new java.util.HashMap<>();
+        for (String k : listed) {
+            Object t = before.get(k);
+            out.put(k, t instanceof Long && (Long) t <= now ? (Long) t : now);
+        }
+        return out;
+    }
+
+    /** A card with this title on it, without keeping the app's own id, which can hold a playlist's address. */
+    private static String key(String id, String title) {
+        java.util.UUID u = java.util.UUID.nameUUIDFromBytes((id + "|" + title).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return u.toString();
+    }
+
+    private static final String SINCE = "m3_live_since";
+
+    /** Notes the cards listed now, and answers since when each has been. */
+    private static synchronized Map<String, Long> note(Context c) {
+        android.content.SharedPreferences p = c.getSharedPreferences(SINCE, Context.MODE_PRIVATE);
+        Map<String, ?> before = p.getAll();
+        List<String> apps = M3Data.liveApps(c);
+        java.util.Set<String> listed = new java.util.HashSet<>();
+        try (Cursor cur = c.getContentResolver().query(TvContract.PreviewPrograms.CONTENT_URI,
+                new String[]{"package_name", "internal_provider_id", "title"}, null, null, null)) {
+            if (cur == null) return since(before, before.keySet(), System.currentTimeMillis());
+            while (cur.moveToNext())
+                if (apps.contains(cur.getString(0))) listed.add(key(cur.getString(1), cur.getString(2)));
+        } catch (Exception e) {
+            Log.w("M3Live", "since: " + e);
+            return since(before, before.keySet(), System.currentTimeMillis());
+        }
+        Map<String, Long> now = since(before, listed, System.currentTimeMillis());
+        if (!now.equals(before)) {
+            android.content.SharedPreferences.Editor e = p.edit().clear();
+            for (Map.Entry<String, Long> x : now.entrySet()) e.putLong(x.getKey(), x.getValue());
+            e.apply();
+        }
+        return now;
+    }
+
+    private static boolean watching;
+
+    /** From now on, notes games as the apps list them, so one that is still there in the morning is known to be over. */
+    static void watch(Context context) {
+        if (watching) return;
+        watching = true;
+        Context c = context.getApplicationContext();
+        android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+        Runnable note = () -> M3Work.run(M3Work.DATA, () -> note(c));
+        try {
+            c.getContentResolver().registerContentObserver(TvContract.PreviewPrograms.CONTENT_URI, true,
+                    new android.database.ContentObserver(main) {
+                        @Override public void onChange(boolean self) {      // many cards change at once: note them together
+                            main.removeCallbacks(note);
+                            main.postDelayed(note, 15_000);
+                        }
+                    });
+        } catch (Exception e) {
+            Log.w("M3Live", "watch: " + e);
+        }
+        main.postDelayed(note, 15_000);
+    }
+
     private static final class Found {
         Item item;
         long weight, id;
@@ -81,10 +163,11 @@ final class M3Live {
         if (pkgs.isEmpty()) return out;
         Map<Long, List<Found>> found = new LinkedHashMap<>();
         for (Long ch : pkgs.keySet()) found.put(ch, new ArrayList<>());
+        Map<String, Long> since = note(c);
         long now = System.currentTimeMillis();
         try (Cursor cur = c.getContentResolver().query(TvContract.PreviewPrograms.CONTENT_URI,
                 new String[]{"channel_id", "title", "poster_art_uri", "logo_uri", "intent_uri", "short_description",
-                        "weight", "_id", "start_time_utc_millis", "end_time_utc_millis"}, null, null, null)) {
+                        "weight", "_id", "start_time_utc_millis", "end_time_utc_millis", "internal_provider_id"}, null, null, null)) {
             while (cur != null && cur.moveToNext()) {
                 String pkg = pkgs.get(cur.getLong(0)), title = cur.getString(1);
                 if (pkg == null || skip(title)) continue;
@@ -92,6 +175,9 @@ final class M3Live {
                 if (i == null) continue;
                 int k = kinds.get(cur.getLong(0));
                 String app = M3Data.appLabel(c, pkg), text = cur.getString(5);
+                Long first = since.get(key(cur.getString(10), title));
+                boolean over = text != null && !M3Data.SPARKLE.equals(pkg) && over(end(text, cur.getLong(9)), first == null ? now : first, text, now);
+                if (over && k == SPORTS) continue;
                 Found f = new Found();
                 f.weight = cur.getLong(6);
                 f.id = cur.getLong(7);
@@ -105,13 +191,17 @@ final class M3Live {
                     it.channelLogo = !"com.nuvio.livetv".equals(pkg);  // that app's cards are whole pictures, even these
                     it.meta = app;
                     it.description = text;
+                } else if (over) {                                     // the channel is still there; what it showed is not
+                    it.title = lines(text)[0] == null ? app : lines(text)[0];
+                    it.wide = M3Images.NAME + it.title;
+                    it.meta = app;
                 } else {                                               // a programme or a game, on a card of its own
                     String[] l = lines(text);
                     it.wide = cur.getString(2);
                     it.cardTitle = l[0];
                     it.cardText = l[1];
                     it.meta = text.replaceAll("\\s*·\\s*", " · ");
-                    long start = cur.getLong(8), end = cur.getLong(9);
+                    long start = cur.getLong(8), end = end(text, cur.getLong(9));
                     it.progress = progress(start, end, now);
                     f.times = it.progress > 0;
                     if (f.times) it.cardText = M3Data.left(end - now);   // the picture says until when

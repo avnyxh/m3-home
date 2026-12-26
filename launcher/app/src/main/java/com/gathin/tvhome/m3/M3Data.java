@@ -184,6 +184,34 @@ public final class M3Data {
         return true;
     }
 
+    /** Whether two readings of a row would look and act the same, so the row on screen can stay as it is. */
+    static boolean sameItems(List<Item> a, List<Item> b) {
+        if (a == null || b == null || a.size() != b.size()) return a == b;
+        for (int i = 0; i < a.size(); i++) {
+            Item x = a.get(i), y = b.get(i);
+            if (x == y) continue;
+            if (!Arrays.equals(shown(x), shown(y)) || x.progress != y.progress || x.banner != y.banner
+                    || (x.icon == null) != (y.icon == null) || !sameIntent(x.intent, y.intent) || !sameIntent(x.play, y.play)) return false;
+        }
+        return true;
+    }
+
+    private static String[] shown(Item i) {
+        return new String[]{i.title, i.subtitle, i.meta, i.description, i.genre, i.wide, i.backdrop, i.logo, i.action,
+                i.cardTitle, i.cardText, i.chip, i.playLabel};
+    }
+
+    private static boolean sameIntent(Intent a, Intent b) { return a == b || a != null && b != null && a.filterEquals(b); }
+
+    static boolean sameRows(List<Row> a, List<Row> b) {
+        if (a.size() != b.size()) return false;
+        for (int i = 0; i < a.size(); i++) {
+            Row x = a.get(i), y = b.get(i);
+            if (x.kind != y.kind || !x.title.equals(y.title) || x.items == null || !sameItems(x.items, y.items)) return false;
+        }
+        return true;
+    }
+
     /** Whether an answer is JSON with that list in it. */
     static boolean hasList(String json, String list) {
         if (json == null) return false;
