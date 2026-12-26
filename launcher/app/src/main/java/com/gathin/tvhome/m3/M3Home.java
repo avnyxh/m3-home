@@ -220,13 +220,16 @@ public class M3Home extends Activity {
     private final android.util.LruCache<String, Bitmap> titleArt = new android.util.LruCache<String, Bitmap>(24 * 1024 * 1024) {
         @Override protected int sizeOf(String k, Bitmap b) { return b.getAllocationByteCount(); }
     };
+    /** Now Playing holds the hero while something plays. Paused, it is a page like the others. */
+    private boolean playingShown() { return heroItem == nowItem && nowPlaying != null && nowPlaying.playing; }
+
     /** Continue watching turns its page every 10 s while nobody is on its buttons. */
     private final Runnable heroAdvance = new Runnable() {
         @Override public void run() {
             View f = getCurrentFocus();
             boolean menuOpen = inputsMenu != null && inputsMenu.isShowing() || appMenu != null && appMenu.isShowing();
             if (pinnedHero() && heroShown && !menuOpen && continueRow.items.size() > 1
-                    && heroItem != nowItem && (f == null || f.getParent() != heroButtons)) pageHero(1);
+                    && !playingShown() && (f == null || f.getParent() != heroButtons)) pageHero(1);
             else { main.removeCallbacks(this); if (advanceMs > 0) main.postDelayed(this, advanceMs); }
         }
     };
@@ -258,6 +261,7 @@ public class M3Home extends Activity {
         readSettings();
         M3Images.init(this);
         M3Live.watch(this);
+        if (savedInstanceState == null) ScreenDim.off();
         buildUi();
         takeExtras(getIntent());
         inputsAsked = savedInstanceState == null && ACTION_INPUTS.equals(getIntent().getAction());
@@ -284,6 +288,7 @@ public class M3Home extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (ACTION_INPUTS.equals(intent.getAction())) { inputsAsked = true; return; }   // onResume opens the menu
+        ScreenDim.off();                              // Home always brings the full picture back
         if (takeExtras(intent)) { rebuild(); return; }
         // Home pressed while on Home: back to the top of For you.
         if (tab != 0 || genre != null) selectTab(0, false); else scrollTop();

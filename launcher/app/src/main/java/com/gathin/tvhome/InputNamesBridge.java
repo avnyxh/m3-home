@@ -50,6 +50,11 @@ public final class InputNamesBridge {
         RemoteKeys.act(context, word);
     }
 
+    /** The running accessibility helper, for a layer over other apps; null when none is on. */
+    public static android.accessibilityservice.AccessibilityService helper() {
+        return HomeKeyService.running != null ? HomeKeyService.running : InputKeyService.running;
+    }
+
     /** Whether "sleep" can work now: Android gives it to a running accessibility helper only, from Android 9. */
     public static boolean canSleep() {
         return android.os.Build.VERSION.SDK_INT >= 28 && (HomeKeyService.running != null || InputKeyService.running != null);

@@ -275,6 +275,11 @@ public class M3Settings extends Activity {
         row(R.drawable.m3_ic_quick, "Quick settings buttons", shown + " of " + panel.size(), "Pick the buttons in quick settings and "
                 + "put them in order.", () -> { mainFocus = focusedIndex(); showPanel(null); }, null);
 
+        toggle(R.drawable.m3_ic_sleep, "Dim screen slider", "A slider in quick settings that darkens the whole screen, for "
+                + "watching at night. It can't go brighter than the TV's own setting. Home, or turning the TV off, brings the "
+                + "full picture back." + (ScreenDim.possible() ? "" : "\n\nShows when M3 Home's button helper is on in "
+                + "Accessibility."), M3Panel.DIM, true);
+
         section("Top of For you");
         int adv = M3Data.optInt(this, "hero_advance", 10);
         choice(R.drawable.m3_ic_next, "Turn pages automatically", "How often the top of For you moves to the next "

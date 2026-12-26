@@ -58,6 +58,8 @@ import java.util.Locale;
 public final class M3Panel extends Activity {
     private static final String CAPTIONS = "accessibility_captioning_enabled";
     private static final int ASK_BLUETOOTH = 41;
+    /** Launcher setting: the Dim screen slider. */
+    static final String DIM = "panel_dim";
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private AudioManager audio;
@@ -72,6 +74,8 @@ public final class M3Panel extends Activity {
     private M3Home.WaveProgress mediaBar;
     private RoundButton playPause, skip;
     private Volume volume;
+    /** null when switched off, or without the helper it works through. */
+    private Dim dim;
     private final List<Tile> tiles = new ArrayList<>();
     private boolean asking, closing;
     private long dated;
@@ -107,10 +111,12 @@ public final class M3Panel extends Activity {
         pp.setMargins(0, u(16), u(16), u(16));
         root.addView(panel, pp);
 
+        if (M3Data.opt(this, DIM, true) && ScreenDim.possible()) dim = new Dim(this);
         header();
         mediaCard();
         volume = new Volume(this);
-        add(volume, 48, 12);
+        add(volume, dim == null ? 48 : 42, 12);
+        if (dim != null) add(dim, 42, 6);             // the rest is a little lower then, so it all still fits
         tileGrid();
         footer();
         setContentView(root);
@@ -251,7 +257,7 @@ public final class M3Panel extends Activity {
         sp.leftMargin = u(8);
         media.addView(skip, sp);
         media.setVisibility(View.GONE);
-        add(media, 64, 12);
+        add(media, dim == null ? 64 : 58, 12);
     }
 
     private void tileGrid() {
@@ -266,7 +272,7 @@ public final class M3Panel extends Activity {
                 if (j > i) lp.leftMargin = u(8);
                 row.addView(tiles.get(j), lp);
             }
-            add(row, 50, i == 0 ? 12 : 8);
+            add(row, dim == null ? 50 : 44, i == 0 ? 12 : 8);
         }
     }
 
@@ -307,7 +313,7 @@ public final class M3Panel extends Activity {
         boolean update = M3Update.available(this) != null;
         row.addView(new Pill(this, R.drawable.m3_ic_tune, update ? "Update available" : "Launcher", update,
                 () -> open(new Intent(this, M3Settings.class))), b);
-        add(row, 40, 14);
+        add(row, dim == null ? 40 : 36, dim == null ? 14 : 12);
     }
 
     private void add(View v, int height, int above) {
@@ -328,6 +334,7 @@ public final class M3Panel extends Activity {
         }
         for (Tile t : tiles) t.refresh(false);
         volume.refresh();
+        if (dim != null) dim.invalidate();
         paintProgress();
     }
 
@@ -582,28 +589,18 @@ public final class M3Panel extends Activity {
         }
     }
 
-    /**
-     * Material 3 Expressive's thick slider: a filled track, a gap, a tall handle and the rest. Left and Right change the
-     * volume, OK mutes. Some soundbars and receivers don't tell the TV their level, so a press changes nothing Android can
-     * see: then it's a minus and a plus that light up as you press.
-     */
-    private final class Volume extends View {
-        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /** Material 3 Expressive's thick slider: a filled track, a gap, a tall handle and the rest. It lights up in focus. */
+    private abstract class Slider extends View {
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF r = new RectF();
         private final Path path = new Path();
-        private final Drawable loud = getDrawable(R.drawable.m3_ic_volume).mutate(), mute = getDrawable(R.drawable.m3_ic_volume_off).mutate();
-        private float shown = -1, lit;                // lit: -1 quieter, 1 louder, fading to 0
-        private int level;
-        private boolean muted, outside, external, follows;       // follows: its level has moved, so it is reported
-        /** In the TV's own steps: the level asked for (-1: none pending), where that began, and the last one reported. */
-        private int want = -1, from, reported = -1;
-        private long pressedAt, changedAt;
+        float shown = -1;
         private float focus;                         // 0: dimmed, 1: focused and bright
-        private ValueAnimator fade, glow;
+        private ValueAnimator glow;
 
-        Volume(Context c) {
+        Slider(Context c, String name) {
             super(c);
-            setContentDescription("Volume");
+            setContentDescription(name);
             setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_NONE);
             setFocusable(true);
             setDefaultFocusHighlightEnabled(false);
@@ -614,11 +611,93 @@ public final class M3Panel extends Activity {
                 glow.addUpdateListener(a -> { focus = (float) a.getAnimatedValue(); invalidate(); });
                 glow.start();
             });
+            p.setTypeface(M3Style.flex(720, 105));
+        }
+
+        /** level: 0 to 100. s: what it says, at the end with room. */
+        void slider(Canvas c, float level, String s, Drawable icon, int color, int on) {
+            if (Math.abs(level - shown) > .1f) {      // glides after the level, however quickly that moves
+                shown += (level - shown) * .35f;
+                postInvalidateOnAnimation();
+            } else shown = level;
+            float w = getWidth(), h = getHeight(), top = u(8) - u(4) * focus, bottom = h - top, gap = u(5), handle = u(4) + u(2) * focus;
+            float x = u(44) + (w - u(44) - u(12)) * Math.max(0, shown) / 100f;
+            int fill = mix(M3Style.surfaceContainer, color, .55f + .45f * focus);
+            track(c, 0, x - gap, top, bottom, u(16), u(4), fill);
+            track(c, x + handle + gap, w, top, bottom, u(4), u(16), M3Style.secondaryContainer);
+            p.setColor(mix(fill, M3Style.onSurface, focus));
+            r.set(x, u(5) * (1 - focus), x + handle, h - u(5) * (1 - focus));
+            c.drawRoundRect(r, handle / 2, handle / 2, p);
+            sign(c, icon, u(20), h / 2, u(18), on);
+            p.setTextSize(u(12));
+            float tw = p.measureText(s);
+            boolean right = w - x > tw + u(34);
+            p.setColor(right ? M3Style.onSecondaryContainer : on);
+            c.drawText(s, right ? w - tw - u(14) : x - gap - tw - u(10), h / 2 + u(4.3f), p);
+        }
+
+        void sign(Canvas c, Drawable d, float x, float y, int size, int color) {
+            d.setTint(color);
+            d.setBounds(Math.round(x - size / 2f), Math.round(y - size / 2f), Math.round(x + size / 2f), Math.round(y + size / 2f));
+            d.draw(c);
+        }
+
+        void track(Canvas c, float l, float right, float t, float b, float a, float z, int color) {
+            if (right <= l) return;
+            r.set(l, t, right, b);
+            path.rewind();
+            path.addRoundRect(r, new float[]{a, a, z, z, z, z, a, a}, Path.Direction.CW);
+            p.setColor(color);
+            c.drawPath(path, p);
+        }
+    }
+
+    /** How dark the layer over the screen is. Right is darker, OK turns it off. */
+    private final class Dim extends Slider {
+        private final Drawable moon = getDrawable(R.drawable.m3_ic_sleep).mutate();
+
+        Dim(Context c) {
+            super(c, "Dim screen");
+            setOnClickListener(v -> to(0));
+        }
+
+        private void to(int level) {
+            ScreenDim.set(level);
+            invalidate();
+        }
+
+        @Override public boolean onKeyDown(int code, KeyEvent e) {
+            if (code != KeyEvent.KEYCODE_DPAD_LEFT && code != KeyEvent.KEYCODE_DPAD_RIGHT) return super.onKeyDown(code, e);
+            to(ScreenDim.step(ScreenDim.level(), code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1));
+            return true;
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            int at = ScreenDim.level();
+            slider(c, 100f * at / ScreenDim.MOST, at == 0 ? "Dim screen: off" : at + "%", moon, M3Style.tertiary, M3Style.tertiaryContainer);
+        }
+    }
+
+    /**
+     * Left and Right change the volume, OK mutes. Some soundbars and receivers don't tell the TV their level, so a press changes nothing Android can
+     * see: then it's a minus and a plus that light up as you press.
+     */
+    private final class Volume extends Slider {
+        private final Drawable loud = getDrawable(R.drawable.m3_ic_volume).mutate(), mute = getDrawable(R.drawable.m3_ic_volume_off).mutate();
+        private float lit;               // lit: -1 quieter, 1 louder, fading to 0
+        private int level;
+        private boolean muted, outside, external, follows;       // follows: its level has moved, so it is reported
+        /** In the TV's own steps: the level asked for (-1: none pending), where that began, and the last one reported. */
+        private int want = -1, from, reported = -1;
+        private long pressedAt, changedAt;
+        private ValueAnimator fade;
+
+        Volume(Context c) {
+            super(c, "Volume");
             setOnClickListener(v -> {
                 audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, 0);
                 refresh();
             });
-            p.setTypeface(M3Style.flex(720, 105));
         }
 
         /** Shows the level: the one being asked for while the button is held and just after, else the TV's own. */
@@ -688,29 +767,9 @@ public final class M3Panel extends Activity {
         }
 
         @Override protected void onDraw(Canvas c) {
-            if (outside) halves(c); else slider(c);
-        }
-
-        private void slider(Canvas c) {
-            if (Math.abs(level - shown) > .1f) {      // glides after the level, however quickly that moves
-                shown += (level - shown) * .35f;
-                postInvalidateOnAnimation();
-            } else shown = level;
-            float w = getWidth(), h = getHeight(), top = u(8) - u(4) * focus, bottom = h - top, gap = u(5), handle = u(4) + u(2) * focus;
-            float x = u(44) + (w - u(44) - u(12)) * Math.max(0, shown) / 100f;
-            int fill = mix(M3Style.surfaceContainer, muted ? M3Style.outline : M3Style.primary, .55f + .45f * focus);
-            track(c, 0, x - gap, top, bottom, u(16), u(4), fill);
-            track(c, x + handle + gap, w, top, bottom, u(4), u(16), M3Style.secondaryContainer);
-            p.setColor(mix(fill, M3Style.onSurface, focus));
-            r.set(x, u(5) * (1 - focus), x + handle, h - u(5) * (1 - focus));
-            c.drawRoundRect(r, handle / 2, handle / 2, p);
-            sign(c, muted ? mute : loud, u(20), h / 2, u(18), muted ? M3Style.surface : M3Style.onPrimary);
-            String s = muted ? "Muted" : String.valueOf(level);
-            p.setTextSize(u(12));
-            float tw = p.measureText(s);
-            boolean right = w - x > tw + u(34);
-            p.setColor(right ? M3Style.onSecondaryContainer : M3Style.onPrimary);
-            c.drawText(s, right ? w - tw - u(14) : x - gap - tw - u(10), h / 2 + u(4.3f), p);
+            if (outside) halves(c);
+            else slider(c, level, muted ? "Muted" : String.valueOf(level), muted ? mute : loud,
+                    muted ? M3Style.outline : M3Style.primary, muted ? M3Style.surface : M3Style.onPrimary);
         }
 
         private void halves(Canvas c) {
@@ -733,21 +792,6 @@ public final class M3Panel extends Activity {
             sign(c, muted ? mute : loud, start + u(8.5f), h / 2, u(17), fg);
             p.setColor(fg);
             c.drawText(s, start + u(24), h / 2 + u(4.3f), p);
-        }
-
-        private void sign(Canvas c, Drawable d, float x, float y, int size, int color) {
-            d.setTint(color);
-            d.setBounds(Math.round(x - size / 2f), Math.round(y - size / 2f), Math.round(x + size / 2f), Math.round(y + size / 2f));
-            d.draw(c);
-        }
-
-        private void track(Canvas c, float l, float right, float t, float b, float a, float z, int color) {
-            if (right <= l) return;
-            r.set(l, t, right, b);
-            path.rewind();
-            path.addRoundRect(r, new float[]{a, a, z, z, z, z, a, a}, Path.Direction.CW);
-            p.setColor(color);
-            c.drawPath(path, p);
         }
     }
 
