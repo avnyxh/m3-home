@@ -19,6 +19,7 @@ import android.view.View;
 import android.view.animation.Interpolator;
 import android.view.animation.PathInterpolator;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 
 /** Home's moving parts: the tabs' sliding highlight, the hero's dissolve, and the glow behind a focused app. */
 final class M3Motion {
@@ -28,72 +29,70 @@ final class M3Motion {
     static final Interpolator EASE = new PathInterpolator(.2f, 0f, 0f, 1f);
 
     /**
-     * The tabs' bar, with one highlight that slides between them. Its front edge leaves first and its back edge
-     * follows, so it stretches on the way. The tabs ask cover() how much of them it is behind, for their colours.
+     * The tabs' bar, with one highlight that slides between them. It is all that moves, and the names are
+     * drawn again in its own colour where it covers them, so they can be read at every step of the way. A press during a slide finishes that one at once, so the highlight never lags behind.
      */
     static class SlidingBar extends LinearLayout {
+        private static final int SLIDE = 140;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF at = new RectF(), from = new RectF();
         private View target;
-        private float focus, focusFrom, focusTo;
+        private float left, right, fromLeft, fromRight;
+        private boolean focused, placed;
         private ValueAnimator anim;
 
         SlidingBar(Context c) { super(c); }
 
         /** Slides to tab; focused: in the remote's focus colours and a little larger. */
         void moveTo(View tab, boolean focused) {
-            float f = focused ? 1 : 0;
-            if (tab == target && f == focusTo) return;
-            boolean first = target == null || at.isEmpty();
-            target = tab;
-            focusTo = f;
+            if (tab == target && focused == this.focused) return;
             if (anim != null) anim.cancel();
-            if (first) { focus = f; invalidate(); return; }
-            from.set(at);
-            focusFrom = focus;
+            if (placed) place(1);                     // where the last slide was going
+            boolean slide = placed && tab != target;
+            target = tab;
+            this.focused = focused;
+            invalidate();
+            if (!slide) return;
+            fromLeft = left;
+            fromRight = right;
             anim = ValueAnimator.ofFloat(0, 1);
-            anim.setDuration(360);
-            anim.addUpdateListener(a -> {
-                step(a.getAnimatedFraction());
-                invalidate();
-                for (int i = 0; i < getChildCount(); i++) moved(getChildAt(i));
-            });
+            anim.setDuration(SLIDE);
+            anim.setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f));
+            anim.addUpdateListener(a -> { place((float) a.getAnimatedValue()); invalidate(); });
             anim.start();
         }
 
-        private void step(float t) {
-            float lead = EASE.getInterpolation(Math.min(1, t * 1.35f)), trail = EASE.getInterpolation(Math.max(0, (t - .12f) / .88f));
-            boolean right = target.getLeft() > from.left;
-            focus = focusFrom + (focusTo - focusFrom) * lead;
-            at.left = from.left + (target.getLeft() - from.left) * (right ? trail : lead);
-            at.right = from.right + (target.getRight() - from.right) * (right ? lead : trail);
+        private void place(float t) {
+            left = fromLeft + (target.getLeft() - fromLeft) * t;
+            right = fromRight + (target.getRight() - fromRight) * t;
         }
-
-        /** Called for each tab as the highlight moves. */
-        void moved(View tab) { }
-
-        /** 0 to 1: how much of a tab the highlight is behind. */
-        float cover(View tab) {
-            if (at.isEmpty()) return tab == target ? 1 : 0;
-            float w = tab.getWidth();
-            return w <= 0 ? 0 : Math.max(0, Math.min(1, (Math.min(at.right, tab.getRight()) - Math.max(at.left, tab.getLeft())) / w));
-        }
-
-        float focus() { return focus; }
 
         @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
             super.onLayout(changed, l, t, r, b);
-            if (target != null && (anim == null || !anim.isRunning())) at.set(target.getLeft(), 0, target.getRight(), 1);
+            if (target == null || target.getWidth() == 0 || anim != null && anim.isRunning()) return;
+            place(1);
+            placed = true;
         }
 
         @Override protected void dispatchDraw(Canvas c) {
-            if (target != null && !at.isEmpty()) {
-                paint.setColor(androidx.core.graphics.ColorUtils.blendARGB(M3Style.secondaryContainer, M3Style.onSurface, focus));
-                float grow = M3Style.u(1.5f) * focus, top = target.getTop() - grow, bottom = target.getBottom() + grow;
-                float round = (bottom - top) / 2;
-                c.drawRoundRect(at.left - grow, top, at.right + grow, bottom, round, round, paint);
-            }
             super.dispatchDraw(c);
+            if (placed) {
+                paint.setColor(focused ? M3Style.onSurface : M3Style.secondaryContainer);
+                float grow = focused ? M3Style.u(1.5f) : 0, top = target.getTop() - grow, bottom = target.getBottom() + grow;
+                float round = (bottom - top) / 2;
+                c.drawRoundRect(left - grow, top, right + grow, bottom, round, round, paint);
+                c.clipRect(left, top, right, bottom);
+                for (int i = 0; i < getChildCount(); i++) {
+                    TextView tab = (TextView) getChildAt(i);
+                    if (tab.getRight() <= left || tab.getLeft() >= right || tab.getLayout() == null) continue;
+                    int was = tab.getPaint().getColor();
+                    tab.getPaint().setColor(focused ? M3Style.surface : M3Style.onSecondaryContainer);
+                    c.save();
+                    c.translate(tab.getLeft() + tab.getTotalPaddingLeft(), tab.getTop() + tab.getTotalPaddingTop());
+                    tab.getLayout().draw(c);
+                    c.restore();
+                    tab.getPaint().setColor(was);
+                }
+            }
         }
     }
 

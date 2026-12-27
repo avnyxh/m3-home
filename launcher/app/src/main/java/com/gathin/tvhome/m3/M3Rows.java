@@ -46,7 +46,7 @@ final class M3Rows {
         list.setOrientation(LinearLayout.VERTICAL);
         list.setClipChildren(false);
         list.setClipToPadding(false);               // a focused row grows into the padding: keep its round ends
-        list.setPadding(u(10), u(48), u(10), u(72));
+        list.setPadding(u(10), u(48), u(10), u(16));
         scroll.addView(list);
     }
 

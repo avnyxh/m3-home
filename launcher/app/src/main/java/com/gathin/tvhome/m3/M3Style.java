@@ -444,17 +444,19 @@ public final class M3Style {
     }
 
     /**
-     * A focus ring drawn outside its view, like the mockup's outline with an offset: a stroked rounded rect
-     * (cheap on the TV's GPU, unlike a path). The parent must not clip children.
+     * A focus ring drawn outside its view: a stroked rounded rect (cheap on the TV's GPU, unlike a path). Its corners
+     * share their centre with the view's: the ring's inner radius is the view's radius plus the gap, so the gap is as wide
+     * round a corner as along a side (24 px and a gap of 8 make 32). The parent must not clip children.
      */
     public static final class Ring extends Drawable {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final android.graphics.RectF r = new android.graphics.RectF();
-        public float radius, offset;
+        private static final float GAP = 4;
+        public float radius;
+        private final float offset = u(GAP);
         public boolean on;
 
-        public Ring(float offset) {
-            this.offset = offset;
+        public Ring() {
             paint.setStyle(Paint.Style.STROKE);
         }
 

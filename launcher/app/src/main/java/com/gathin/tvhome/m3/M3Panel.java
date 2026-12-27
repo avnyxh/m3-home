@@ -69,6 +69,9 @@ public final class M3Panel extends Activity {
     private View scrim;
     private LinearLayout panel, media;
     private FrameLayout art;
+    private LinearLayout weather;
+    private ImageView weatherIcon;
+    private TextView weatherText;
     private TextView clock, date, mediaTitle, mediaBy;
     private M3Style.RoundImage mediaArt;
     private M3Home.WaveProgress mediaBar;
@@ -106,7 +109,7 @@ public final class M3Panel extends Activity {
         panel.setPadding(u(18), u(16), u(18), u(18));
         panel.setClipChildren(false);
         panel.setClipToPadding(false);
-        panel.setBackground(M3Style.round(M3Style.surfaceContainer, 34));
+        panel.setBackground(M3Style.round(M3Style.surfaceContainer, 36));
         FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(u(352), -2, Gravity.TOP | Gravity.RIGHT);
         pp.setMargins(0, u(16), u(16), u(16));
         root.addView(panel, pp);
@@ -137,6 +140,11 @@ public final class M3Panel extends Activity {
         asking = false;
         now.start();
         paintMedia();
+        Context app = getApplicationContext();
+        if (M3Weather.due(app)) M3Work.run(M3Work.DATA, () -> {     // over an app, Home hasn't asked for a while
+            M3Weather.refresh(app);
+            main.post(this::paintWeather);
+        });
         main.removeCallbacks(tick);
         main.post(tick);
     }
@@ -190,6 +198,15 @@ public final class M3Panel extends Activity {
 
     // ------------------------------------------------------------------ the parts
 
+    private void paintWeather() {
+        String now = M3Weather.label(this);
+        weather.setVisibility(now == null ? View.GONE : View.VISIBLE);
+        if (now == null) return;
+        weatherText.setText(M3Data.join(" · ", now, M3Weather.place(this)));
+        weatherIcon.setImageResource(M3Weather.icon(this));
+    }
+
+    /** The clock, and on the right the date with the weather and its town over it, when Launcher settings has a town. */
     private void header() {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.BOTTOM);
@@ -198,8 +215,26 @@ public final class M3Panel extends Activity {
         row.addView(clock, new LinearLayout.LayoutParams(0, -2, 1));
         date = text(11, M3Style.flex(600, 100));
         date.setTextColor(M3Style.onSurfaceVar);
-        date.setPadding(0, 0, 0, u(4));
-        row.addView(date);
+        LinearLayout side = new LinearLayout(this);
+        side.setOrientation(LinearLayout.VERTICAL);
+        side.setGravity(Gravity.RIGHT);
+        side.setPadding(0, 0, 0, u(4));
+        weather = new LinearLayout(this);
+        weather.setGravity(Gravity.CENTER_VERTICAL);
+        weatherIcon = new ImageView(this);
+        weatherIcon.setImageTintList(ColorStateList.valueOf(M3Style.primary));
+        weather.addView(weatherIcon, new LinearLayout.LayoutParams(u(14), u(14)));
+        weatherText = line(11, M3Style.flex(600, 100));
+        weatherText.setTextColor(M3Style.onSurfaceVar);
+        weatherText.setMaxWidth(u(130));              // a long town's name is cut, not the clock
+        weatherText.setPadding(u(5), 0, 0, 0);
+        weather.addView(weatherText);
+        LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(-2, -2);
+        wp.bottomMargin = u(2);
+        side.addView(weather, wp);
+        side.addView(date, new LinearLayout.LayoutParams(-2, -2));
+        row.addView(side);
+        paintWeather();
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.setMargins(u(6), 0, u(6), 0);
         panel.addView(row, lp);
@@ -442,7 +477,7 @@ public final class M3Panel extends Activity {
 
     /** Focus as on Home: a ring a little outside the view, and a small spring. */
     private static M3Style.Ring ring(View v, float radius, float grow) {
-        M3Style.Ring ring = new M3Style.Ring(u(2.5f));
+        M3Style.Ring ring = new M3Style.Ring();
         ring.radius = u(radius);
         v.setForeground(ring);
         v.setFocusable(true);
@@ -490,7 +525,7 @@ public final class M3Panel extends Activity {
             LayoutParams wp = new LayoutParams(0, -2, 1);
             wp.leftMargin = u(9);
             addView(words, wp);
-            ring = ring(this, 25, 1.04f);
+            ring = ring(this, 25, 1.02f);
             on = state.getAsBoolean();
             at = on ? 1 : 0;
             paint();
@@ -584,7 +619,7 @@ public final class M3Panel extends Activity {
             t.setTextColor(fg);
             t.setPadding(u(8), 0, 0, 0);
             addView(t);
-            ring(this, 20, 1.04f);
+            ring(this, 20, 1.02f);
             setOnClickListener(v -> action.run());
         }
     }
