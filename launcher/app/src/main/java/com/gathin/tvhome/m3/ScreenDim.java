@@ -82,7 +82,7 @@ final class ScreenDim {
             }
             try {
                 if (screen != null) host.unregisterReceiver(screen);
-            } catch (RuntimeException ignored) {
+            } catch (RuntimeException ignored) {      // already unregistered with it
             }
         }
         layer = null;

@@ -2,6 +2,7 @@ package com.gathin.tvhome.m3;
 
 import android.content.Context;
 import android.content.Intent;
+import android.os.Build;
 
 import com.gathin.tvhome.InputNamesBridge;
 import com.gathin.tvhome.R;
@@ -70,7 +71,7 @@ public final class PanelButtons {
     private static boolean possible(Context c, String id) {
         switch (id) {
             case BLUETOOTH: case PICTURE: case SOUND: return page(c, id) != null;
-            case TIMER: case OFF: return android.os.Build.VERSION.SDK_INT >= 28;
+            case TIMER: case OFF: return Build.VERSION.SDK_INT >= 28;
             default: return true;
         }
     }

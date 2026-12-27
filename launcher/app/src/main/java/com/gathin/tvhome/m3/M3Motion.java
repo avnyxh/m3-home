@@ -16,10 +16,13 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.view.View;
+import android.view.animation.DecelerateInterpolator;
 import android.view.animation.Interpolator;
 import android.view.animation.PathInterpolator;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+
+import java.util.HashMap;
 
 /** Home's moving parts: the tabs' sliding highlight, the hero's dissolve, and the glow behind a focused app. */
 final class M3Motion {
@@ -56,7 +59,7 @@ final class M3Motion {
             fromRight = right;
             anim = ValueAnimator.ofFloat(0, 1);
             anim.setDuration(SLIDE);
-            anim.setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f));
+            anim.setInterpolator(new DecelerateInterpolator(1.8f));
             anim.addUpdateListener(a -> { place((float) a.getAnimatedValue()); invalidate(); });
             anim.start();
         }
@@ -178,7 +181,7 @@ final class M3Motion {
     static final class Glow extends Drawable {
         /** Out of 255: a hint of colour, half of it already gone at the icon's edge. */
         private static final int SMALL = 4, STRENGTH = 130;
-        private static final java.util.HashMap<Long, Bitmap> made = new java.util.HashMap<>();
+        private static final HashMap<Long, Bitmap> made = new HashMap<>();
         private final int width, height, radius, spread;
         private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
         private final RectF r = new RectF();

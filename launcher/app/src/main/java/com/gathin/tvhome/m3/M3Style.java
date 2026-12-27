@@ -1,16 +1,25 @@
 package com.gathin.tvhome.m3;
 
 import android.content.Context;
+import android.content.res.AssetManager;
 import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
+import android.graphics.LightingColorFilter;
+import android.graphics.Matrix;
 import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.graphics.drawable.AdaptiveIconDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
@@ -20,6 +29,8 @@ import android.view.ViewOutlineProvider;
 import androidx.dynamicanimation.animation.DynamicAnimation;
 import androidx.dynamicanimation.animation.SpringAnimation;
 import androidx.dynamicanimation.animation.SpringForce;
+
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Material 3 Expressive tokens for the TV home: a tonal palette seeded from one hue (re-seeded from the
@@ -43,7 +54,7 @@ public final class M3Style {
     /** The brightest white on the page. Pure white glares on a TV in a dark room. */
     public static final int SOFT_WHITE = 0xFFDEDCE2;
     /** Brings the white in logos and app icons down to it; other colours keep their hue. */
-    public static final android.graphics.ColorFilter SOFT = new android.graphics.LightingColorFilter(SOFT_WHITE, 0);
+    public static final ColorFilter SOFT = new LightingColorFilter(SOFT_WHITE, 0);
 
     static { seed(252f); }
 
@@ -104,8 +115,8 @@ public final class M3Style {
     }
 
     // ---------- type ----------
-    private static android.content.res.AssetManager assets;
-    private static final java.util.concurrent.ConcurrentHashMap<Integer, Typeface> flexCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private static AssetManager assets;
+    private static final ConcurrentHashMap<Integer, Typeface> flexCache = new ConcurrentHashMap<>();
 
     private static volatile int font;
 
@@ -152,7 +163,7 @@ public final class M3Style {
 
     /** A view clipped to a rounded rectangle whose radius can be animated (the focus shape morph). */
     public static final class RoundOutline extends ViewOutlineProvider {
-        public float radius;
+        private final float radius;
         public RoundOutline(float radiusPx) { radius = radiusPx; }
         @Override public void getOutline(View v, Outline o) {
             o.setRoundRect(0, 0, v.getWidth(), v.getHeight(), radius);
@@ -166,8 +177,8 @@ public final class M3Style {
     static Bitmap circleIcon(Drawable icon, int size) {
         Bitmap flat = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(flat);
-        if (icon instanceof android.graphics.drawable.AdaptiveIconDrawable) {
-            android.graphics.drawable.AdaptiveIconDrawable a = (android.graphics.drawable.AdaptiveIconDrawable) icon;
+        if (icon instanceof AdaptiveIconDrawable) {
+            AdaptiveIconDrawable a = (AdaptiveIconDrawable) icon;
             int over = size / 4;                      // layers are 108 wide, of which the middle 72 show
             for (Drawable layer : new Drawable[]{a.getBackground(), a.getForeground()}) {
                 if (layer == null) continue;
@@ -196,8 +207,8 @@ public final class M3Style {
         }
         Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        p.setShader(new android.graphics.BitmapShader(flat, android.graphics.Shader.TileMode.CLAMP,
-                android.graphics.Shader.TileMode.CLAMP));
+        p.setShader(new BitmapShader(flat, Shader.TileMode.CLAMP,
+                Shader.TileMode.CLAMP));
         new Canvas(out).drawCircle(size / 2f, size / 2f, size / 2f, p);
         flat.recycle();
         return out;
@@ -255,25 +266,24 @@ public final class M3Style {
     public static final class RoundImage extends Drawable {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final android.graphics.RectF rect = new android.graphics.RectF();
-        private final android.graphics.Matrix matrix = new android.graphics.Matrix();
+        private final RectF rect = new RectF();
+        private final Matrix matrix = new Matrix();
         /** Square bottom corners: the picture sits flush on top of a card's info area. */
         public boolean squareBottom;
         /** Square top corners: an info strip sitting flush under a picture. */
         public boolean squareTop;
         private Bitmap bitmap;
-        private android.graphics.BitmapShader shader;
-        public float radius;
+        private BitmapShader shader;
+        private final float radius;
 
         public RoundImage(float radius) { this.radius = radius; }
 
         public void setFill(int color) { fill.setColor(color); invalidateSelf(); }
-        public void setRadius(float r) { radius = r; invalidateSelf(); }
 
         public void setBitmap(Bitmap b) {
             bitmap = b;
-            shader = b == null ? null : new android.graphics.BitmapShader(b, android.graphics.Shader.TileMode.CLAMP,
-                    android.graphics.Shader.TileMode.CLAMP);
+            shader = b == null ? null : new BitmapShader(b, Shader.TileMode.CLAMP,
+                    Shader.TileMode.CLAMP);
             paint.setShader(shader);
             fit();
             invalidateSelf();
@@ -312,9 +322,9 @@ public final class M3Style {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path path = new Path();
-        private final android.graphics.Matrix matrix = new android.graphics.Matrix();
+        private final Matrix matrix = new Matrix();
         private final int lobes;
-        private android.graphics.BitmapShader shader;
+        private BitmapShader shader;
         private Bitmap bitmap;
         public float amp, rotation;
 
@@ -336,8 +346,8 @@ public final class M3Style {
          * white shape). Baked into the cache, a new palette redrew every tile's outline in software, ~4 ms each.
          */
         private void tone() {
-            out.setColorFilter(new android.graphics.PorterDuffColorFilter(shader != null ? withAlpha(color, .15f) : color,
-                    shader != null ? android.graphics.PorterDuff.Mode.SRC_ATOP : android.graphics.PorterDuff.Mode.SRC_IN));
+            out.setColorFilter(new PorterDuffColorFilter(shader != null ? withAlpha(color, .15f) : color,
+                    shader != null ? PorterDuff.Mode.SRC_ATOP : PorterDuff.Mode.SRC_IN));
         }
 
         public void setColor(int c) {
@@ -349,8 +359,8 @@ public final class M3Style {
 
         public void setBitmap(Bitmap b) {
             bitmap = b;
-            shader = b == null ? null : new android.graphics.BitmapShader(b, android.graphics.Shader.TileMode.CLAMP,
-                    android.graphics.Shader.TileMode.CLAMP);
+            shader = b == null ? null : new BitmapShader(b, Shader.TileMode.CLAMP,
+                    Shader.TileMode.CLAMP);
             paint.setShader(shader);
             fit();
             tone();
@@ -450,7 +460,7 @@ public final class M3Style {
      */
     public static final class Ring extends Drawable {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final android.graphics.RectF r = new android.graphics.RectF();
+        private final RectF r = new RectF();
         private static final float GAP = 4;
         public float radius;
         private final float offset = u(GAP);

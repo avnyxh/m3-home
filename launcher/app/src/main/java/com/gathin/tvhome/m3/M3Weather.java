@@ -9,6 +9,8 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.UnsupportedEncodingException;
+import java.net.URLEncoder;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -62,9 +64,9 @@ final class M3Weather {
     static List<Place> search(String town) {
         try {
             String s = M3Data.fetch("https://geocoding-api.open-meteo.com/v1/search?count=6&format=json&language="
-                    + Locale.getDefault().getLanguage() + "&name=" + java.net.URLEncoder.encode(town, "UTF-8"));
+                    + Locale.getDefault().getLanguage() + "&name=" + URLEncoder.encode(town, "UTF-8"));
             return s == null ? null : places(s);
-        } catch (JSONException | java.io.UnsupportedEncodingException e) {
+        } catch (JSONException | UnsupportedEncodingException e) {
             return null;
         }
     }
@@ -101,7 +103,7 @@ final class M3Weather {
             String now = current(s);
             if (at.equals(prefs(c).getString("weather_at", null)))      // the town may have changed meanwhile
                 prefs(c).edit().putString("weather_now", now).putLong("weather_time", System.currentTimeMillis()).apply();
-        } catch (JSONException ignored) { }
+        } catch (JSONException ignored) { /* an odd answer: the last weather stays */ }
     }
 
     /** "12.2|3|0": Celsius, the WMO weather code, day or night. */

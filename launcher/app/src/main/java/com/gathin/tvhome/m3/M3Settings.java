@@ -1,19 +1,20 @@
 package com.gathin.tvhome.m3;
 
 import android.app.Activity;
+import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.text.InputType;
-import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.KeyEvent;
 import android.view.View;
-import android.view.inputmethod.EditorInfo;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -23,12 +24,16 @@ import android.widget.Toast;
 
 import com.gathin.tvhome.R;
 
+import java.io.File;
+import java.io.IOException;
+import java.net.ConnectException;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.IntConsumer;
 
 /**
  * Launcher settings, from the gear's menu on Home: how Home looks, which For you rows show, Live TV, the sources and
@@ -53,7 +58,7 @@ public class M3Settings extends Activity {
     private int mainFocus;
     private boolean busy;
     /** Hears from Android's installer about an update. */
-    private android.content.BroadcastReceiver installing;
+    private BroadcastReceiver installing;
     private M3Rows rows;
 
     @Override
@@ -90,14 +95,7 @@ public class M3Settings extends Activity {
 
     private int u(float v) { return M3Style.u(v); }
 
-    private TextView text(float size, android.graphics.Typeface tf, int color) {
-        TextView t = new TextView(this);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, u(size));
-        t.setTypeface(tf);
-        t.setTextColor(color);
-        t.setIncludeFontPadding(false);
-        return t;
-    }
+    private TextView text(float size, Typeface tf, int color) { return M3Rows.text(this, size, tf, color); }
 
     private void build() {
         FrameLayout root = new FrameLayout(this);
@@ -135,7 +133,7 @@ public class M3Settings extends Activity {
         TextView version = text(9, M3Style.flex(450, 100), M3Style.outline);
         try {
             version.setText("Version " + getPackageManager().getPackageInfo(getPackageName(), 0).versionName);
-        } catch (PackageManager.NameNotFoundException ignored) { }
+        } catch (PackageManager.NameNotFoundException ignored) { /* our own package: always there */ }
         FrameLayout.LayoutParams vp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
         vp.leftMargin = u(64);
         vp.bottomMargin = u(40);
@@ -165,20 +163,20 @@ public class M3Settings extends Activity {
      * The page's help text shows the row's own help while it has focus. Rows under one heading form a Material 3
      * Expressive group: one card cut into segments, where the focused segment becomes a pill.
      */
-    private LinearLayout row(int icon, String name, String value, String rowHelp, Runnable onOk, java.util.function.IntConsumer onSide) {
+    private LinearLayout row(int icon, String name, String value, String rowHelp, Runnable onOk, IntConsumer onSide) {
         return row(icon, name, value, null, rowHelp, onOk, onSide);
     }
 
-    private LinearLayout row(int icon, String name, String value, M3Switch sw, String rowHelp, Runnable onOk, java.util.function.IntConsumer onSide) {
+    private LinearLayout row(int icon, String name, String value, M3Switch sw, String rowHelp, Runnable onOk, IntConsumer onSide) {
         return rows.row(icon, null, name, value, sw, () -> help.setText(rowHelp != null ? rowHelp : (String) help.getTag()),
                 () -> { if (!busy && onOk != null) onOk.run(); }, onSide);
     }
 
     /** A row that cycles through choices with OK, Left and Right. */
-    private void choice(int icon, String name, String rowHelp, String[] labels, int current, java.util.function.IntConsumer save) {
+    private void choice(int icon, String name, String rowHelp, String[] labels, int current, IntConsumer save) {
         int[] at = {Math.max(0, current)};
         View[] r = new View[1];
-        java.util.function.IntConsumer step = d -> {
+        IntConsumer step = d -> {
             at[0] = (at[0] + d + labels.length) % labels.length;
             M3Rows.setValue(r[0], "‹  " + labels[at[0]] + "  ›");
             save.accept(at[0]);
@@ -214,6 +212,21 @@ public class M3Settings extends Activity {
             section("Update");
             updateRow("Version " + update + " is out", "OK to see it");
         }
+        lookSection();
+        settingsButtonSection();
+        topSection();
+        forYouRowsSection();
+        moviesAndShowsSection();
+        liveTvSection();
+        sourcesSection();
+        voiceSection();
+        appsSection();
+        setupSection();
+        aboutSection();
+        focusRow(focus);
+    }
+
+    private void lookSection() {
         section("Look");
         boolean fullDef = getResources().getBoolean(R.bool.m3_hero_full_bleed);
         choice(R.drawable.m3_ic_movie, "Top of Home", "Full-screen backdrop: the artwork fills the screen and fades "
@@ -264,7 +277,9 @@ public class M3Settings extends Activity {
         row(topLeftIcon(tl), "Top left button", M3Data.topLeftName(this, tl), "What the button at the top left of "
                 + "Home does: the TV's inputs, quick actions, or an app you pick. It can be hidden too. Hold OK on the "
                 + "button to get here.", () -> { mainFocus = focusedIndex(); showTopLeft(); }, null);
+    }
 
+    private void settingsButtonSection() {
         section("Settings button");
         toggle(R.drawable.m3_ic_settings, "Quick settings", "The gear on Home and the Settings button on the remote open a "
                 + "panel with volume, what's playing and the buttons you pick. Off: a small menu with System settings and "
@@ -279,7 +294,9 @@ public class M3Settings extends Activity {
                 + "watching at night. It can't go brighter than the TV's own setting. Home, or turning the TV off, brings the "
                 + "full picture back." + (ScreenDim.possible() ? "" : "\n\nShows when M3 Home's button helper is on in "
                 + "Accessibility."), M3Panel.DIM, true);
+    }
 
+    private void topSection() {
         section("Top of For you");
         int adv = M3Data.optInt(this, "hero_advance", 10);
         choice(R.drawable.m3_ic_next, "Turn pages automatically", "How often the top of For you moves to the next "
@@ -287,7 +304,9 @@ public class M3Settings extends Activity {
                 adv == 10 ? 0 : adv == 20 ? 1 : 2, i -> M3Data.setOpt(this, "hero_advance", i == 0 ? 10 : i == 1 ? 20 : 0));
         toggle(R.drawable.m3_ic_play, "Now Playing", "Music, podcasts and live channels playing on the TV show at the "
                 + "top of For you, with play, pause and next.", "now_playing", true);
+    }
 
+    private void forYouRowsSection() {
         section("For you rows");
         int home = M3Data.homeApps(this).size();
         row(R.drawable.m3_ic_apps, "Your apps", home == 1 ? "1 app" : home + " apps", "Pick the apps in the first row of "
@@ -295,13 +314,17 @@ public class M3Settings extends Activity {
         for (String[] r : M3Data.FOR_YOU_ROWS)
             toggle(0, r[1], r[0].equals("row_youtube") ? "Videos from your YouTube subscriptions."
                     : "Movies and shows from your Xperience add-on.", r[0], true);
+    }
 
+    private void moviesAndShowsSection() {
         section("Movies and Shows");
         choice(R.drawable.m3_ic_movie, "Rows", "M3 Home's picks first: Trending, Top 100, streaming services and "
                         + "genres, then the other rows in your add-on. Add-on's order: only your add-on's rows, as you "
                         + "arranged them there.", new String[]{"M3 Home's picks first", "Add-on's order"},
                 M3Data.opt(this, "addon_order", false) ? 1 : 0, i -> M3Data.setOpt(this, "addon_order", i == 1));
+    }
 
+    private void liveTvSection() {
         section("Live TV");
         List<String> live = M3Data.liveApps(this);
         row(R.drawable.m3_ic_live, "Live TV apps", live.isEmpty() ? "None" : live.size() == 1
@@ -315,13 +338,15 @@ public class M3Settings extends Activity {
                 + "Nuvio + IPTV.", M3Live.KEYS[M3Live.FAVOURITES], true);
         toggle(R.drawable.m3_ic_live, "Live sports", "Games on now that your channels are showing, on the Live tab. From "
                 + "Nuvio + IPTV.", M3Live.KEYS[M3Live.SPORTS], true);
+    }
 
+    private void sourcesSection() {
         section("Sources");
         row(R.drawable.m3_ic_search, "Xperience", M3Data.hasXperience(this) ? "Connected" : "Not connected",
                 "Your Xperience add-on picks the For you rows, the Movies and Shows tabs, and powers search.",
                 () -> { mainFocus = focusedIndex(); showXperience(); }, null);
         String nuvio = M3Data.nuvio(this);
-        List<android.content.ComponentName> nuvios = M3Data.nuvios(this);
+        List<ComponentName> nuvios = M3Data.nuvios(this);
         if (nuvios.size() > 1) {
             String[] names = new String[nuvios.size()];
             int at = 0;
@@ -342,14 +367,17 @@ public class M3Settings extends Activity {
                     Intent i = p == null ? null : M3Data.launchIntent(this, p);
                     if (i != null) startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 }, null);
+    }
 
-        if (M3Assistant.available(this)) {
-            section("Voice");
-            row(R.drawable.m3_ic_mic, "Google Assistant", M3Assistant.on(this) ? "On" : "Off", "Shows the Assistant's "
-                    + "answers on screen, such as weather and time. It needs Google's own launcher in the background.",
-                    () -> { mainFocus = focusedIndex(); showAssistant(null, false); }, null);
-        }
+    private void voiceSection() {
+        if (!M3Assistant.available(this)) return;
+        section("Voice");
+        row(R.drawable.m3_ic_mic, "Google Assistant", M3Assistant.on(this) ? "On" : "Off", "Shows the Assistant's "
+                + "answers on screen, such as weather and time. It needs Google's own launcher in the background.",
+                () -> { mainFocus = focusedIndex(); showAssistant(null, false); }, null);
+    }
 
+    private void appsSection() {
         section("Apps");
         row(R.drawable.m3_ic_move, "Reset app order", null, "Puts the Apps tab and Your apps on For you back as they "
                 + "were at first. To move one app, hold OK on it and choose Move.", () -> {
@@ -357,20 +385,23 @@ public class M3Settings extends Activity {
             showMain(focusedIndex());
             status.setText("App order reset.");
         }, null);
+    }
 
+    private void setupSection() {
         section("Setup");
         row(R.drawable.m3_ic_settings, "Home button", null, "How the remote's Home button reaches M3 Home: the Home "
                 + "button helper, or making M3 Home the TV's real Home.", () -> startActivity(new Intent(this, M3Setup.class)
                 .putExtra(M3Setup.EXTRA_STEP, M3Setup.STEP_HOME)), null);
         row(R.drawable.m3_ic_play, "Run setup again", null, "The first-run setup: Nuvio, Live TV apps, Xperience and "
                 + "the Home button.", () -> startActivity(new Intent(this, M3Setup.class)), null);
+    }
 
+    private void aboutSection() {
         section("About");
         updateRow("Check for updates", "Version " + M3Update.installed(this));
         toggle(R.drawable.m3_ic_info, "Check automatically", "Looks on GitHub once a day while Home is on screen. When "
                 + "there is a newer version, the gear on Home gets a dot. Nothing is downloaded until you ask.",
                 "update_auto", true);
-        focusRow(focus);
     }
 
     private void updateRow(String name, String value) {
@@ -410,7 +441,7 @@ public class M3Settings extends Activity {
     }
 
     private void topLeftRow(String what, int icon, String name, String rowHelp, String pick) {
-        android.graphics.drawable.Drawable app = what.startsWith(M3Data.TL_APP)
+        Drawable app = what.startsWith(M3Data.TL_APP)
                 ? M3Data.appIcon(this, what.substring(M3Data.TL_APP.length())) : null;
         rows.row(icon, app, name, what.equals(pick) ? "✓" : null, null,
                 () -> help.setText(rowHelp != null ? rowHelp : (String) help.getTag()), () -> {
@@ -467,8 +498,8 @@ public class M3Settings extends Activity {
         section("Answers");
         M3Switch sw = new M3Switch(this, on);
         row(R.drawable.m3_ic_mic, "Show answers on screen", null, sw, null, () -> switchAssistant(!on), null);
-        if (debugging && android.provider.Settings.Global.getInt(getContentResolver(),
-                android.provider.Settings.Global.ADB_ENABLED, 0) == 1)
+        if (debugging && Settings.Global.getInt(getContentResolver(),
+                Settings.Global.ADB_ENABLED, 0) == 1)
             row(R.drawable.m3_ic_settings, "Turn USB debugging off", null, "The switch is done with it. Leaving debugging "
                     + "on lets anything on your network ask to control the TV.", this::debuggingOff, null);
         focusRow(0);
@@ -484,7 +515,7 @@ public class M3Settings extends Activity {
     private void debuggingOff() {
         overAdb(adb -> {
             adb.shell("settings put global adb_wifi_enabled 0");
-            try { adb.shell("settings put global adb_enabled 0"); } catch (java.io.IOException closes) { /* expected */ }
+            try { adb.shell("settings put global adb_enabled 0"); } catch (IOException closes) { /* expected */ }
             return "USB debugging is off.";
         }, false);
     }
@@ -508,7 +539,7 @@ public class M3Settings extends Activity {
                 said = e.getMessage();
             } catch (LocalAdb.TlsOnly e) {
                 said = "This TV only offers Wireless debugging with a pairing code, which M3 Home can't use.";
-            } catch (java.net.ConnectException e) {
+            } catch (ConnectException e) {
                 said = "This needs USB debugging. Turn on Developer options (Settings › System › About › press Build "
                         + "seven times), then USB debugging, and try again.";
             } catch (Exception e) {
@@ -573,7 +604,7 @@ public class M3Settings extends Activity {
         status.setText("Downloading…");
         io.execute(() -> {
             try {
-                java.io.File apk = M3Update.download(this, release,
+                File apk = M3Update.download(this, release,
                         p -> main.post(() -> status.setText("Downloading… " + p + "%")));
                 main.post(() -> {
                     if (isFinishing() || isDestroyed()) { apk.delete(); return; }
@@ -582,7 +613,7 @@ public class M3Settings extends Activity {
                     stopListening();
                     try {
                         installing = M3Update.install(this, apk, m -> updateSaid(m, release));
-                    } catch (java.io.IOException | RuntimeException e) {
+                    } catch (IOException | RuntimeException e) {
                         updateSaid("Android couldn't install the update.", release);
                     }
                 });
@@ -609,30 +640,15 @@ public class M3Settings extends Activity {
     private void showLiveApps() {
         clear(LIVE_APPS, "Live TV\napps", "Each app you pick gets a card on the Live tab. Back saves and returns.");
         Set<String> chosen = new LinkedHashSet<>(M3Data.liveApps(this));
-        PackageManager pm = getPackageManager();
-        List<String> suggested = new ArrayList<>(), others = new ArrayList<>();
-        Set<String> tvInputApps = new LinkedHashSet<>();
-        for (ResolveInfo ri : pm.queryIntentServices(new Intent("android.media.tv.TvInputService"), 0))
-            tvInputApps.add(ri.serviceInfo.packageName);
-        for (ResolveInfo ri : pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN)
-                .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER), 0)) {
-            String p = ri.activityInfo.packageName;
-            if (p.equals(getPackageName()) || suggested.contains(p) || others.contains(p)) continue;
-            if (M3Data.KNOWN_LIVE.contains(p) || tvInputApps.contains(p) || chosen.contains(p)) suggested.add(p);
-            else others.add(p);
-        }
-        others.sort((a, b) -> M3Data.appLabel(this, a).compareToIgnoreCase(M3Data.appLabel(this, b)));
+        LiveApps apps = new LiveApps(this, chosen);
         Runnable save = () -> {
-            List<String> keep = new ArrayList<>();
-            for (String p : suggested) if (chosen.contains(p)) keep.add(p);
-            for (String p : others) if (chosen.contains(p)) keep.add(p);
-            M3Data.setLiveApps(this, keep);
+            M3Data.setLiveApps(this, apps.kept(chosen));
             M3Data.bumpSettings(this);
         };
-        if (!suggested.isEmpty()) section("Suggested");
-        for (String p : suggested) appRow(p, chosen, save);
-        if (!others.isEmpty()) section("Other apps");
-        for (String p : others) appRow(p, chosen, save);
+        if (!apps.suggested.isEmpty()) section("Suggested");
+        for (String p : apps.suggested) appRow(p, chosen, save);
+        if (!apps.others.isEmpty()) section("Other apps");
+        for (String p : apps.others) appRow(p, chosen, save);
         focusRow(0);
     }
 
@@ -692,7 +708,7 @@ public class M3Settings extends Activity {
                 });
             });
         };
-        onDone(field, search);
+        M3Rows.onDone(field, search);
         row(R.drawable.m3_ic_search, "Search", null, null, search, null);
         int first = -1;
         if (found != null) {
@@ -718,39 +734,11 @@ public class M3Settings extends Activity {
 
     /** A pill-shaped text field at the end of the page. */
     private EditText field(String hint, int type) {
-        EditText field = new EditText(this);
-        field.setSingleLine(true);
-        field.setHint(hint);
-        field.setHintTextColor(M3Style.onSurfaceVar);
-        field.setTextColor(M3Style.onSurface);
-        field.setTextSize(TypedValue.COMPLEX_UNIT_PX, u(11));
-        field.setTypeface(M3Style.flex(500, 100));
-        field.setInputType(type);
-        field.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        field.setPadding(u(16), 0, u(16), 0);
-        Runnable paint = () -> {
-            android.graphics.drawable.GradientDrawable g = M3Style.round(M3Style.surfaceHighest, 99);
-            if (field.isFocused()) g.setStroke(u(2), M3Style.primary);
-            field.setBackground(g);
-        };
-        field.setOnFocusChangeListener((v, f) -> paint.run());
-        paint.run();
+        EditText field = M3Rows.field(this, hint, type);
         LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(-1, u(38));
         fp.topMargin = u(4);
         list.addView(field, fp);
         return field;
-    }
-
-    /** The keyboard's Done key: puts the keyboard away and runs the page's action. */
-    private void onDone(EditText field, Runnable action) {
-        field.setOnEditorActionListener((v, id, e) -> {
-            if (id == EditorInfo.IME_ACTION_DONE || (e != null && e.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
-                ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(field.getWindowToken(), 0);
-                action.run();
-                return true;
-            }
-            return false;
-        });
     }
 
     // ------------------------------------------------------------------ Xperience
@@ -782,7 +770,7 @@ public class M3Settings extends Activity {
                 });
             });
         };
-        onDone(field, connect);
+        M3Rows.onDone(field, connect);
         row(R.drawable.m3_ic_next, "Connect", null, null, connect, null);
         if (has) row(R.drawable.m3_ic_delete, "Remove link", null, "Takes Xperience off this TV. For you then "
                 + "shows Continue watching, your apps and YouTube only.", () -> {

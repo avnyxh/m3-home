@@ -2,18 +2,28 @@ package com.gathin.tvhome.m3;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.database.ContentObserver;
 import android.database.Cursor;
 import android.media.tv.TvContract;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import com.gathin.tvhome.m3.M3Data.Item;
 import com.gathin.tvhome.m3.M3Data.Row;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.regex.Pattern;
 
 /**
  * The Live tab's rows of channels and games: what the chosen Live TV apps publish to the home screen. Sparkle TV gives
@@ -56,8 +66,8 @@ final class M3Live {
 
     /** How long a game without an end time counts as on: Nuvio + IPTV can go on listing it after a night in standby. */
     private static final long GAME = 5 * 3600_000L, LONG_GAME = 9 * 3600_000L;
-    private static final java.util.regex.Pattern LONG_SPORT = java.util.regex.Pattern.compile(
-            "cricket|indian premier league|\\bipl\\b|big bash|sa20|golf|\\bpga|\\blpga|dp world tour|korn ferry|tennis|\\batp\\b|\\bwta\\b", java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final Pattern LONG_SPORT = Pattern.compile(
+            "cricket|indian premier league|\\bipl\\b|big bash|sa20|golf|\\bpga|\\blpga|dp world tour|korn ferry|tennis|\\batp\\b|\\bwta\\b", Pattern.CASE_INSENSITIVE);
 
     /** Whether it has finished: past its end time or, without one, listed for longer than a game lasts. */
     static boolean over(long end, long since, String text, long now) {
@@ -72,8 +82,8 @@ final class M3Live {
     static long end(String text, long end) { return lines(text)[1] == null ? 0 : end; }
 
     /** When each card listed now was first listed. One that has gone is forgotten, so it starts afresh if it returns. */
-    static Map<String, Long> since(Map<String, ?> before, java.util.Set<String> listed, long now) {
-        Map<String, Long> out = new java.util.HashMap<>();
+    static Map<String, Long> since(Map<String, ?> before, Set<String> listed, long now) {
+        Map<String, Long> out = new HashMap<>();
         for (String k : listed) {
             Object t = before.get(k);
             out.put(k, t instanceof Long && (Long) t <= now ? (Long) t : now);
@@ -83,7 +93,7 @@ final class M3Live {
 
     /** A card with this title on it, without keeping the app's own id, which can hold a playlist's address. */
     private static String key(String id, String title) {
-        java.util.UUID u = java.util.UUID.nameUUIDFromBytes((id + "|" + title).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        UUID u = UUID.nameUUIDFromBytes((id + "|" + title).getBytes(StandardCharsets.UTF_8));
         return u.toString();
     }
 
@@ -91,22 +101,22 @@ final class M3Live {
 
     /** Notes the cards listed now, and answers since when each has been. */
     private static synchronized Map<String, Long> note(Context c) {
-        android.content.SharedPreferences p = c.getSharedPreferences(SINCE, Context.MODE_PRIVATE);
+        SharedPreferences p = c.getSharedPreferences(SINCE, Context.MODE_PRIVATE);
         Map<String, ?> before = p.getAll();
         List<String> apps = M3Data.liveApps(c);
-        java.util.Set<String> listed = new java.util.HashSet<>();
+        Set<String> listed = new HashSet<>();
         try (Cursor cur = c.getContentResolver().query(TvContract.PreviewPrograms.CONTENT_URI,
                 new String[]{"package_name", "internal_provider_id", "title"}, null, null, null)) {
             if (cur == null) return since(before, before.keySet(), System.currentTimeMillis());
             while (cur.moveToNext())
                 if (apps.contains(cur.getString(0))) listed.add(key(cur.getString(1), cur.getString(2)));
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             Log.w("M3Live", "since: " + e);
             return since(before, before.keySet(), System.currentTimeMillis());
         }
         Map<String, Long> now = since(before, listed, System.currentTimeMillis());
         if (!now.equals(before)) {
-            android.content.SharedPreferences.Editor e = p.edit().clear();
+            SharedPreferences.Editor e = p.edit().clear();
             for (Map.Entry<String, Long> x : now.entrySet()) e.putLong(x.getKey(), x.getValue());
             e.apply();
         }
@@ -120,17 +130,17 @@ final class M3Live {
         if (watching) return;
         watching = true;
         Context c = context.getApplicationContext();
-        android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+        Handler main = new Handler(Looper.getMainLooper());
         Runnable note = () -> M3Work.run(M3Work.DATA, () -> note(c));
         try {
             c.getContentResolver().registerContentObserver(TvContract.PreviewPrograms.CONTENT_URI, true,
-                    new android.database.ContentObserver(main) {
+                    new ContentObserver(main) {
                         @Override public void onChange(boolean self) {      // many cards change at once: note them together
                             main.removeCallbacks(note);
                             main.postDelayed(note, 15_000);
                         }
                     });
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             Log.w("M3Live", "watch: " + e);
         }
         main.postDelayed(note, 15_000);
@@ -156,7 +166,7 @@ final class M3Live {
                 pkgs.put(cur.getLong(0), cur.getString(1));
                 kinds.put(cur.getLong(0), k);
             }
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             Log.w("M3Live", "channels: " + e);
         }
         List<Row> out = new ArrayList<>();
@@ -209,7 +219,7 @@ final class M3Live {
                 if (it.wide != null) it.backdrop = (it.channelLogo ? "logo:" : "card:") + it.wide;
                 found.get(cur.getLong(0)).add(f);
             }
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             Log.w("M3Live", "programmes: " + e);
         }
         // Sparkle refreshes its row some time after a channel change; Now Playing tells us at once (M3Data.seen()).

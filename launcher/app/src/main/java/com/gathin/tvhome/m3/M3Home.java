@@ -1,34 +1,75 @@
 package com.gathin.tvhome.m3;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
+import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Matrix;
+import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.LayerDrawable;
+import android.media.session.MediaController;
+import android.media.tv.TvContract;
+import android.media.tv.TvInputInfo;
+import android.media.tv.TvInputManager;
+import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.text.Editable;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.StaticLayout;
+import android.text.TextPaint;
 import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.text.style.ForegroundColorSpan;
+import android.util.DisplayMetrics;
+import android.util.LruCache;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
+import android.view.ViewTreeObserver;
+import android.view.animation.DecelerateInterpolator;
+import android.view.animation.Interpolator;
 import android.view.animation.OvershootInterpolator;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.PopupWindow;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -37,15 +78,24 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.LinearSmoothScroller;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.gathin.tvhome.InputNamesBridge;
 import com.gathin.tvhome.R;
 import com.gathin.tvhome.m3.M3Data.Item;
 import com.gathin.tvhome.m3.M3Data.Row;
 
 import java.text.DateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -82,7 +132,7 @@ public class M3Home extends Activity {
      * Taken off again in onDestroy(): Android keeps the window when Launcher settings rebuild Home, and the listener
      * with it, so every earlier Home stayed in memory and answered each press too.
      */
-    private final android.view.ViewTreeObserver.OnGlobalFocusChangeListener focusListener = (old, now) -> onFocus(now);
+    private final ViewTreeObserver.OnGlobalFocusChangeListener focusListener = (old, now) -> onFocus(now);
     private View bg;
     /** Full-bleed mode (config m3_hero_full_bleed): the backdrop fills the screen behind everything, no card. */
     private boolean full;
@@ -99,7 +149,7 @@ public class M3Home extends Activity {
     private final GradientDrawable heroBg = new GradientDrawable();
     /** The card colour heroBg shows or is easing towards, and the easing. */
     private int heroColor;
-    private android.animation.ValueAnimator heroColorAnim;
+    private ValueAnimator heroColorAnim;
     private Dots dots;
     private boolean heroShown = true;
     private final GradientDrawable topFade = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, null);
@@ -111,7 +161,7 @@ public class M3Home extends Activity {
     /** The top left button: Inputs, or what Launcher settings gives it instead (topLeft, M3Data.topLeft). */
     private ImageView inputsBtn;
     private String topLeft;
-    private android.widget.PopupWindow inputsMenu, appMenu;
+    private PopupWindow inputsMenu, appMenu;
     /** Open Home with its Inputs menu showing (RemoteKeys' "inputs", InputsRequestActivity). */
     public static final String ACTION_INPUTS = "com.gathin.tvhome.m3.INPUTS";
     private boolean inputsAsked;
@@ -128,7 +178,7 @@ public class M3Home extends Activity {
     private M3Motion.SlidingBar tabBar;
     private LinearLayout heroText;
     /** The title's logo, in the title's place when it has one. */
-    private android.widget.ImageView heroLogo;
+    private ImageView heroLogo;
     private boolean logosOn;
     /** The current title's logo once looked up (null: none), whether that is settled, and what waits for it. */
     private Bitmap logoBmp;
@@ -170,7 +220,7 @@ public class M3Home extends Activity {
     private Item genre;            // non-null while a genre's rows are shown
     /** genre is this while the search page is open: its field sits in the hero card, results fill the rows. */
     private final Item SEARCH = new Item();
-    private android.widget.EditText searchField;
+    private EditText searchField;
     private LinearLayout heroMetaRow;
     private String lastQuery;
     private final Runnable searchRun = () -> runSearch(false);
@@ -186,7 +236,7 @@ public class M3Home extends Activity {
     private static final int TEXT_WAIT_MS = 3000;
     /** A new colour scheme is worked out but not yet painted: compose() paints it with its picture. */
     private boolean paletteDirty;
-    private static final android.view.animation.Interpolator SCROLL_EASE = new android.view.animation.DecelerateInterpolator(2f);
+    private static final Interpolator SCROLL_EASE = new DecelerateInterpolator(2f);
     /** False while the hero shows a card picked by focus: its artwork shows, but the colours stay the hero's. */
     private boolean backdropSeeds = true, focusPick;
     private final Row continueRow = new Row("Continue watching", M3Data.CONTINUE);
@@ -219,7 +269,7 @@ public class M3Home extends Activity {
     private int heroPage;
     private WaveProgress heroWave;
     /** Title cards drawn with their logo, by artwork, logo and size. */
-    private final android.util.LruCache<String, Bitmap> titleArt = new android.util.LruCache<String, Bitmap>(24 * 1024 * 1024) {
+    private final LruCache<String, Bitmap> titleArt = new LruCache<String, Bitmap>(24 * 1024 * 1024) {
         @Override protected int sizeOf(String k, Bitmap b) { return b.getAllocationByteCount(); }
     };
     /** Now Playing holds the hero while something plays. Paused, it is a page like the others. */
@@ -313,7 +363,7 @@ public class M3Home extends Activity {
         }
         if (inputsAsked) { inputsAsked = false; main.postDelayed(() -> { if (inFront) showInputs(); }, 200); }
         // Put the remote's button helper back if a force stop took it off (restore_key_services).
-        M3Work.run(M3Work.DATA, () -> com.gathin.tvhome.InputNamesBridge.restoreKeyServices(this));
+        M3Work.run(M3Work.DATA, () -> InputNamesBridge.restoreKeyServices(this));
         main.post(tick);
         main.removeCallbacks(heroAdvance);
         if (advanceMs > 0) main.postDelayed(heroAdvance, advanceMs);
@@ -380,7 +430,7 @@ public class M3Home extends Activity {
         int k = e.getKeyCode();
         if (e.getAction() == KeyEvent.ACTION_UP && k == swallowUp) { swallowUp = -1; return true; }
         // The remote's Settings button, when the button helper (HomeKeyService) isn't on to take it first.
-        if (moving == null && com.gathin.tvhome.InputNamesBridge.isSettingsKey(this, k)) {
+        if (moving == null && InputNamesBridge.isSettingsKey(this, k)) {
             if (e.getAction() == KeyEvent.ACTION_UP && !e.isCanceled()) showSettingsMenu();
             return true;
         }
@@ -480,8 +530,8 @@ public class M3Home extends Activity {
         root.addView(content, cop);
         // A plain rect clip: cheap. It starts just above the area, still below the tabs, so the ring round an app
         // being moved in a row without a title isn't cut off.
-        content.setOutlineProvider(new android.view.ViewOutlineProvider() {
-            @Override public void getOutline(View v, android.graphics.Outline o) {
+        content.setOutlineProvider(new ViewOutlineProvider() {
+            @Override public void getOutline(View v, Outline o) {
                 o.setRect(0, -u(8), v.getWidth(), v.getHeight());
             }
         });
@@ -502,54 +552,30 @@ public class M3Home extends Activity {
         dlp.setMargins(0, 0, u(26), u(full ? 20 : 32));   // level with the button
         heroCard.addView(dots, dlp);
 
-        // Top bar: Inputs, tabs in a pill, search, then the clock, mic and settings.
+        buildTopBar();
+        buildHero();
+        buildRows();
+        root.getViewTreeObserver().addOnGlobalFocusChangeListener(focusListener);
+        applyPalette();
+        compose(null);
+    }
+
+    /** Inputs, tabs in a pill, search, then the clock, mic and settings. */
+    private void buildTopBar() {
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.setClipChildren(false);
         FrameLayout.LayoutParams tp = new FrameLayout.LayoutParams(-1, u(40));
         tp.setMargins(u(44), u(16), u(44), 0);
         root.addView(top, tp);
-
-        // Top left: the expressive cookie shape, opening a menu of the TV's HDMI inputs (the PS5 and so on), or on a
-        // stick or box, which has none, quick actions. Launcher settings can make it an app, or hide it.
-        topLeft = M3Data.topLeft(this);
-        inputsShape = new M3Style.PolarShape(M3Style.tertiary, 9, .07f);
-        inputsBtn = new ImageView(this);
-        inputsBtn.setBackground(inputsShape);
-        inputsBtn.setImageResource(topLeft.equals(M3Data.TL_QUICK) ? R.drawable.m3_ic_quick : R.drawable.m3_ic_input);
-        inputsBtn.setScaleType(ImageView.ScaleType.FIT_CENTER);
-        inputsBtn.setPadding(u(11), u(11), u(11), u(11));
-        String topLeftApp = topLeft.startsWith(M3Data.TL_APP) ? topLeft.substring(M3Data.TL_APP.length()) : null;
-        if (topLeftApp != null) {
-            inputsBtn.setImageDrawable(M3Data.appIcon(this, topLeftApp, .5f));
-            inputsBtn.setPadding(u(7), u(7), u(7), u(7));
-        }
-        inputsBtn.setFocusable(true);
-        inputsBtn.setContentDescription(M3Data.topLeftName(this, topLeft));
-        inputsBtn.setOnFocusChangeListener((v, has) -> {
-            M3Style.springScale(v, has ? 1.15f : 1f);
-            inputsBtn.animate().rotation(has ? 360f / 9 / 2 : 0).setDuration(380)
-                    .setInterpolator(new OvershootInterpolator(2.2f)).start();
-            paintInputs();
-        });
-        inputsBtn.setOnClickListener(v -> {
-            if (topLeftApp != null) {
-                Intent i = M3Data.launchIntent(this, topLeftApp);
-                if (i != null) launch(i); else Toast.makeText(this, "That app isn't installed", Toast.LENGTH_SHORT).show();
-            } else if (topLeft.equals(M3Data.TL_QUICK)) showQuickActions();
-            else showInputs();
-        });
-        inputsBtn.setOnLongClickListener(v -> {
-            launch(new Intent(this, M3Settings.class).putExtra(M3Settings.EXTRA_TOP_LEFT, true));
-            return true;
-        });
+        buildTopLeft();
         boolean corner = !topLeft.equals(M3Data.TL_NONE);
         if (!corner) inputsBtn.setVisibility(View.GONE);
         top.addView(inputsBtn, new LinearLayout.LayoutParams(u(40), u(40)));
 
         // Coming up from the content, focus lands on the current tab, never a neighbour (that would switch tabs).
         tabBar = new M3Motion.SlidingBar(this) {
-            @Override public void addFocusables(java.util.ArrayList<View> views, int direction, int mode) {
+            @Override public void addFocusables(ArrayList<View> views, int direction, int mode) {
                 View f = getCurrentFocus();
                 boolean fromOutside = f == null || !(f instanceof TabView);
                 if (fromOutside && direction == View.FOCUS_UP && tab < tabViews.size()) views.add(tabViews.get(tab));
@@ -596,7 +622,45 @@ public class M3Home extends Activity {
             startActivity(new Intent(this, M3Setup.class));
             return true;
         });
+    }
 
+    private void buildTopLeft() {
+        // Top left: the expressive cookie shape, opening a menu of the TV's HDMI inputs (the PS5 and so on), or on a
+        // stick or box, which has none, quick actions. Launcher settings can make it an app, or hide it.
+        topLeft = M3Data.topLeft(this);
+        inputsShape = new M3Style.PolarShape(M3Style.tertiary, 9, .07f);
+        inputsBtn = new ImageView(this);
+        inputsBtn.setBackground(inputsShape);
+        inputsBtn.setImageResource(topLeft.equals(M3Data.TL_QUICK) ? R.drawable.m3_ic_quick : R.drawable.m3_ic_input);
+        inputsBtn.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        inputsBtn.setPadding(u(11), u(11), u(11), u(11));
+        String topLeftApp = topLeft.startsWith(M3Data.TL_APP) ? topLeft.substring(M3Data.TL_APP.length()) : null;
+        if (topLeftApp != null) {
+            inputsBtn.setImageDrawable(M3Data.appIcon(this, topLeftApp, .5f));
+            inputsBtn.setPadding(u(7), u(7), u(7), u(7));
+        }
+        inputsBtn.setFocusable(true);
+        inputsBtn.setContentDescription(M3Data.topLeftName(this, topLeft));
+        inputsBtn.setOnFocusChangeListener((v, has) -> {
+            M3Style.springScale(v, has ? 1.15f : 1f);
+            inputsBtn.animate().rotation(has ? 360f / 9 / 2 : 0).setDuration(380)
+                    .setInterpolator(new OvershootInterpolator(2.2f)).start();
+            paintInputs();
+        });
+        inputsBtn.setOnClickListener(v -> {
+            if (topLeftApp != null) {
+                Intent i = M3Data.launchIntent(this, topLeftApp);
+                if (i != null) launch(i); else Toast.makeText(this, "That app isn't installed", Toast.LENGTH_SHORT).show();
+            } else if (topLeft.equals(M3Data.TL_QUICK)) showQuickActions();
+            else showInputs();
+        });
+        inputsBtn.setOnLongClickListener(v -> {
+            launch(new Intent(this, M3Settings.class).putExtra(M3Settings.EXTRA_TOP_LEFT, true));
+            return true;
+        });
+    }
+
+    private void buildHero() {
         // Hero text, inside the card on the left: follows focus.
         LinearLayout hero = new LinearLayout(this);
         heroText = hero;
@@ -628,8 +692,8 @@ public class M3Home extends Activity {
         titleBox.setClipChildren(false);
         hero.addView(titleBox, htp);
         titleBox.addView(heroTitle, new FrameLayout.LayoutParams(-1, -1));
-        heroLogo = new android.widget.ImageView(this);
-        heroLogo.setScaleType(android.widget.ImageView.ScaleType.FIT_XY);   // sized to the logo's own shape
+        heroLogo = new ImageView(this);
+        heroLogo.setScaleType(ImageView.ScaleType.FIT_XY);   // sized to the logo's own shape
         heroLogo.setColorFilter(M3Style.SOFT);
         heroLogo.setVisibility(View.GONE);
         titleBox.addView(heroLogo, new FrameLayout.LayoutParams(0, 0, Gravity.BOTTOM | Gravity.START));
@@ -679,8 +743,9 @@ public class M3Home extends Activity {
         });
         playBtn.setOnLongClickListener(v -> showHeroMenu());
         heroButtons.setVisibility(View.INVISIBLE);
+    }
 
-        // Rows.
+    private void buildRows() {
         rowsRv = new RecyclerView(this);
         // Rows are lined up under the hero by snapTo() alone: the list's own scroll-to-focused-card would run on
         // top of it and leave the row too high.
@@ -692,7 +757,7 @@ public class M3Home extends Activity {
                 extra[1] = u(320);
             }
             @Override public boolean requestChildRectangleOnScreen(@NonNull RecyclerView parent, @NonNull View child,
-                    @NonNull android.graphics.Rect rect, boolean immediate, boolean focusedChildVisible) {
+                    @NonNull Rect rect, boolean immediate, boolean focusedChildVisible) {
                 return false;
             }
         });
@@ -713,10 +778,6 @@ public class M3Home extends Activity {
         FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(-1, u(18));
         fp.topMargin = -u(8);                         // from where the content is clipped
         content.addView(rowsFade, fp);
-
-        root.getViewTreeObserver().addOnGlobalFocusChangeListener(focusListener);
-        applyPalette();
-        compose(null);
     }
 
     /** The weather next to the clock, when it's on in Launcher settings: a sign and the temperature. */
@@ -812,13 +873,13 @@ public class M3Home extends Activity {
         PackageManager pm = getPackageManager();
         boolean builtIn = false;
         try {
-            android.content.pm.ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
-            builtIn = (ai.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
-                    && (ai.flags & android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0;
+            ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+            builtIn = (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0
+                    && (ai.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0;
         } catch (PackageManager.NameNotFoundException e) {
             return;
         }
-        LinearLayout list = menuList(it.title);
+        LinearLayout list = M3SettingsMenu.empty(this, it.title);
         addMenuRow(list, R.drawable.m3_ic_move, "Move", null, () -> startMove(card));
         if (M3Data.homeApps(this).contains(pkg)) addMenuRow(list, R.drawable.m3_ic_remove, "Remove from For you", null, () -> removeFromForYou(card));
         else addMenuRow(list, R.drawable.m3_ic_add, "Add to For you", null, () -> addToForYou(it));
@@ -830,35 +891,24 @@ public class M3Home extends Activity {
                 return;
             }
             appsDirty = true;
-            launch(new Intent(Intent.ACTION_DELETE, android.net.Uri.parse("package:" + pkg)));
+            launch(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pkg)));
         });
         addMenuRow(list, R.drawable.m3_ic_stop, "Force stop", null, () -> forceStop(it));
         addMenuRow(list, R.drawable.m3_ic_info, "App info", null, () -> launch(new Intent(
-                Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:" + pkg))));
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + pkg))));
         popMenu(list, card);
     }
 
-    private LinearLayout menuList(String title) {
-        LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(u(8), u(10), u(8), u(8));
-        list.setClipToPadding(false);
-        list.setBackground(M3Style.round(M3Style.surfaceHigh, 22));
-        TextView head = text(10, M3Style.flex(650, 100));
-        head.setText(title);
-        head.setMaxLines(1);
-        head.setEllipsize(TextUtils.TruncateAt.END);
-        head.setTextColor(M3Style.onSurfaceVar);
-        head.setPadding(u(12), 0, u(12), u(8));
-        list.addView(head);
-        return list;
+    private PopupWindow popup(LinearLayout list, int width) {
+        PopupWindow menu = new PopupWindow(list, width, ViewGroup.LayoutParams.WRAP_CONTENT, true);
+        menu.setElevation(u(12));
+        menu.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        return menu;
     }
 
-    /** Opens a menuList() by the view it is about. */
+    /** Opens a menu by the view it is about. */
     private void popMenu(LinearLayout list, View anchor) {
-        appMenu = new android.widget.PopupWindow(list, u(200), ViewGroup.LayoutParams.WRAP_CONTENT, true);
-        appMenu.setElevation(u(12));
-        appMenu.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        appMenu = popup(list, u(200));
         // Below the view when it fits, else above it (a drop-down near the bottom ran off the screen).
         list.measure(View.MeasureSpec.makeMeasureSpec(u(200), View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED);
         int[] at = new int[2];
@@ -872,37 +922,26 @@ public class M3Home extends Activity {
 
     /** Quick actions, the top left button's menu where there are no inputs: only what works on this device. */
     private void showQuickActions() {
-        LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(u(8), u(10), u(8), u(8));
-        list.setClipToPadding(false);
-        list.setBackground(M3Style.round(M3Style.surfaceHigh, 22));
-        TextView head = text(10, M3Style.flex(650, 100));
-        head.setText("Quick actions");
-        head.setTextColor(M3Style.onSurfaceVar);
-        head.setPadding(u(12), 0, 0, u(8));
-        list.addView(head);
-        if (com.gathin.tvhome.InputNamesBridge.canSleep()) addMenuRow(list, R.drawable.m3_ic_sleep, "Sleep", null,
-                () -> com.gathin.tvhome.InputNamesBridge.action(this, "sleep"));
+        LinearLayout list = M3SettingsMenu.empty(this, "Quick actions");
+        if (InputNamesBridge.canSleep()) addMenuRow(list, R.drawable.m3_ic_sleep, "Sleep", null,
+                () -> InputNamesBridge.action(this, "sleep"));
         addMenuRow(list, R.drawable.m3_ic_picture, "Screensaver", null,
-                () -> com.gathin.tvhome.InputNamesBridge.action(this, "screensaver"));
+                () -> InputNamesBridge.action(this, "screensaver"));
         Intent bluetooth = bluetoothPage(this);
         if (bluetooth != null) addMenuRow(list, R.drawable.m3_ic_bluetooth, "Bluetooth", null,
                 () -> openBluetooth(bluetooth));
         addMenuRow(list, R.drawable.m3_ic_wifi, "Wi-Fi", null,
-                () -> com.gathin.tvhome.InputNamesBridge.action(this, "wifi"));
-        appMenu = new android.widget.PopupWindow(list, u(220), ViewGroup.LayoutParams.WRAP_CONTENT, true);
-        appMenu.setElevation(u(12));
-        appMenu.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+                () -> InputNamesBridge.action(this, "wifi"));
+        appMenu = popup(list, u(220));
         appMenu.showAsDropDown(inputsBtn, 0, u(8));
         list.getChildAt(1).requestFocus();
     }
 
     /** The TV's Bluetooth page, or Android TV's "pair a remote or accessory"; null where neither opens. */
-    static Intent bluetoothPage(android.content.Context c) {
+    static Intent bluetoothPage(Context c) {
         for (String action : new String[]{Settings.ACTION_BLUETOOTH_SETTINGS, "com.google.android.intent.action.CONNECT_INPUT"}) {
             Intent i = new Intent(action);
-            android.content.pm.ResolveInfo r = c.getPackageManager().resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY);
+            ResolveInfo r = c.getPackageManager().resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY);
             if (r == null || !r.activityInfo.exported || r.activityInfo.name.contains("Dummy")) continue;
             String need = r.activityInfo.permission;
             if (need == null || need.equals(BLUETOOTH_CONNECT) || c.checkSelfPermission(need) == PackageManager.PERMISSION_GRANTED)
@@ -929,7 +968,7 @@ public class M3Home extends Activity {
         if (page == null || results.length == 0) return;                 // no answer: the question was dismissed
         page.removeExtra(NEEDS);
         launch(results[0] == PackageManager.PERMISSION_GRANTED ? page
-                : com.gathin.tvhome.InputNamesBridge.systemSettings(this));
+                : InputNamesBridge.systemSettings(this));
     }
 
     /** The gear: quick settings, the same panel the remote's Settings button opens, or a drop-down when that is off. */
@@ -938,9 +977,7 @@ public class M3Home extends Activity {
         View gear = iconButtons.get(iconButtons.size() - 1);
         LinearLayout list = M3SettingsMenu.list(this, i -> { if (appMenu != null) appMenu.dismiss(); launch(i); });
         int w = u(M3SettingsMenu.WIDTH);
-        appMenu = new android.widget.PopupWindow(list, w, ViewGroup.LayoutParams.WRAP_CONTENT, true);
-        appMenu.setElevation(u(12));
-        appMenu.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        appMenu = popup(list, w);
         appMenu.showAsDropDown(gear, gear.getWidth() - w, u(8));     // right-aligned under the gear
         list.getChildAt(1).requestFocus();
     }
@@ -963,7 +1000,7 @@ public class M3Home extends Activity {
                     Toast.LENGTH_LONG).show();
             return;
         }
-        android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
         am.killBackgroundProcesses(pkg);
         Toast.makeText(this, "Closed " + it.title, Toast.LENGTH_SHORT).show();
     }
@@ -987,7 +1024,7 @@ public class M3Home extends Activity {
         int i = r.items.indexOf(it), j = i + d;
         if (i < 0 || j < 0 || j >= r.items.size() || r.items.get(j).action != null) return;
         Item other = r.items.get(j);
-        java.util.Collections.swap(r.items, i, j);
+        Collections.swap(r.items, i, j);
         swapOrder(c.item, other);
         RecyclerView rv = (RecyclerView) c.getParent();
         if (rv == null || rv.getAdapter() == null) return;
@@ -1004,7 +1041,7 @@ public class M3Home extends Activity {
 
     private void swapOrder(Item x, Item y) {
         int a = moveOrder.indexOf(x.subtitle), b = moveOrder.indexOf(y.subtitle);
-        if (a >= 0 && b >= 0) java.util.Collections.swap(moveOrder, a, b);
+        if (a >= 0 && b >= 0) Collections.swap(moveOrder, a, b);
     }
 
     /** Row i if it holds apps (the Apps tab's grid is several rows), else null. */
@@ -1069,37 +1106,28 @@ public class M3Home extends Activity {
      * name, "PlayStation 5 · HDMI 2"), with whether something is on. Inputs hidden in Settings stay out.
      */
     private void showInputs() {
-        android.media.tv.TvInputManager tim = (android.media.tv.TvInputManager) getSystemService(TV_INPUT_SERVICE);
-        List<android.media.tv.TvInputInfo> all = new ArrayList<>();
+        TvInputManager tim = (TvInputManager) getSystemService(TV_INPUT_SERVICE);
+        List<TvInputInfo> all = new ArrayList<>();
         if (tim != null) {
-            try { all.addAll(tim.getTvInputList()); } catch (RuntimeException ignored) { }
+            try { all.addAll(tim.getTvInputList()); } catch (RuntimeException ignored) { /* none to list: says so below */ }
         }
         all.sort((a, b) -> String.valueOf(a.loadLabel(this)).compareToIgnoreCase(String.valueOf(b.loadLabel(this))));
 
-        LinearLayout list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(u(8), u(10), u(8), u(8));
-        list.setClipToPadding(false);              // a focused row grows 4% into the padding: keep its round ends
-        list.setBackground(M3Style.round(M3Style.surfaceHigh, 22));
-        TextView head = text(10, M3Style.flex(650, 100));
-        head.setText("Inputs");
-        head.setTextColor(M3Style.onSurfaceVar);
-        head.setPadding(u(12), 0, 0, u(8));
-        list.addView(head);
-        for (android.media.tv.TvInputInfo port : all) {
+        LinearLayout list = M3SettingsMenu.empty(this, "Inputs");
+        for (TvInputInfo port : all) {
             if (!port.isPassthroughInput() || port.getParentId() != null) continue;
-            try { if (port.isHidden(this)) continue; } catch (RuntimeException ignored) { }
+            try { if (port.isHidden(this)) continue; } catch (RuntimeException ignored) { /* the TV can't say: shown */ }
             CharSequence l = port.loadLabel(this);
             String label = l == null ? port.getId() : l.toString();
-            boolean hdmi = port.getType() == android.media.tv.TvInputInfo.TYPE_HDMI;
+            boolean hdmi = port.getType() == TvInputInfo.TYPE_HDMI;
             if (hdmi && !label.toUpperCase(Locale.ROOT).contains("HDMI")) label = "HDMI " + label;
-            CharSequence custom = com.gathin.tvhome.InputNamesBridge.tidy(port.loadCustomLabel(this));
+            CharSequence custom = InputNamesBridge.tidy(port.loadCustomLabel(this));
             boolean named = custom != null && custom.length() > 0 && !custom.toString().equals(label);
             boolean device = false;
-            for (android.media.tv.TvInputInfo d : all) {      // CEC devices on this port, by their own names
+            for (TvInputInfo d : all) {      // CEC devices on this port, by their own names
                 if (!port.getId().equals(d.getParentId())) continue;
                 device = true;
-                CharSequence n = com.gathin.tvhome.InputNamesBridge.tidy(d.loadCustomLabel(this));
+                CharSequence n = InputNamesBridge.tidy(d.loadCustomLabel(this));
                 if (n == null || n.length() == 0) n = named ? custom : d.loadLabel(this);
                 addInputRow(list, n == null || n.length() == 0 ? label : n + " · " + label, state(tim, d.getId()), d.getId());
             }
@@ -1109,54 +1137,31 @@ public class M3Home extends Activity {
             Toast.makeText(this, "This TV doesn't list any inputs", Toast.LENGTH_SHORT).show();
             return;
         }
-        inputsMenu = new android.widget.PopupWindow(list, u(250), ViewGroup.LayoutParams.WRAP_CONTENT, true);
-        inputsMenu.setElevation(u(12));
-        inputsMenu.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        inputsMenu = popup(list, u(250));
         inputsMenu.showAsDropDown(topLeft.equals(M3Data.TL_NONE) ? tabBar : inputsBtn, 0, u(8));
         list.getChildAt(1).requestFocus();
     }
 
-    private static int state(android.media.tv.TvInputManager tim, String id) {
+    private static int state(TvInputManager tim, String id) {
         try { return tim.getInputState(id); } catch (RuntimeException e) { return -1; }
     }
 
     private void addInputRow(LinearLayout list, String label, int state, String inputId) {
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(u(12), 0, u(14), 0);
-        row.setFocusable(true);
-        ImageView ic = new ImageView(this);
-        ic.setImageResource(R.drawable.m3_ic_input);
-        row.addView(ic, new LinearLayout.LayoutParams(u(14), u(14)));
-        TextView name = text(12, M3Style.flex(680, 100));
-        name.setText(label);
-        name.setMaxLines(1);
-        name.setEllipsize(TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(0, -2, 1);
-        np.leftMargin = u(10);
-        row.addView(name, np);
-        TextView st = text(9, M3Style.flex(520, 100));
-        st.setText(state == android.media.tv.TvInputManager.INPUT_STATE_CONNECTED ? "On"
-                : state == android.media.tv.TvInputManager.INPUT_STATE_CONNECTED_STANDBY ? "Standby"
-                : state == android.media.tv.TvInputManager.INPUT_STATE_DISCONNECTED ? "Nothing on" : "");
-        row.addView(st);
-        Runnable paint = () -> {
-            boolean f = row.isFocused();
-            row.setBackground(f ? M3Style.round(M3Style.primary, 99) : null);
-            int fg = f ? M3Style.onPrimary : M3Style.onSurface;
-            name.setTextColor(fg);
-            ic.setImageTintList(ColorStateList.valueOf(fg));
-            st.setTextColor(f ? M3Style.onPrimary : M3Style.onSurfaceVar);
-        };
-        row.setOnFocusChangeListener((v, has) -> { paint.run(); M3Style.springScale(v, has ? 1.04f : 1f); });
-        row.setOnClickListener(v -> {
+        TextView name = M3SettingsMenu.addRow(this, list, R.drawable.m3_ic_input, label, stateName(state), () -> {
             if (inputsMenu != null) inputsMenu.dismiss();
             openInput(inputId);
         });
-        paint.run();
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, u(34));
-        lp.topMargin = u(2);
-        list.addView(row, lp);
+        name.setMaxLines(1);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+    }
+
+    private static String stateName(int state) {
+        switch (state) {
+            case TvInputManager.INPUT_STATE_CONNECTED: return "On";
+            case TvInputManager.INPUT_STATE_CONNECTED_STANDBY: return "Standby";
+            case TvInputManager.INPUT_STATE_DISCONNECTED: return "Nothing on";
+            default: return null;
+        }
     }
 
     /**
@@ -1165,9 +1170,9 @@ public class M3Home extends Activity {
      */
     private void openInput(String inputId) {
         Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(
-                android.media.tv.TvContract.buildChannelUriForPassthroughInput(inputId), "vnd.android.cursor.item/channel");
-        for (android.content.pm.ResolveInfo r : getPackageManager().queryIntentActivities(view, 0)) {
-            if (r.activityInfo == null || (r.activityInfo.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0) continue;
+                TvContract.buildChannelUriForPassthroughInput(inputId), "vnd.android.cursor.item/channel");
+        for (ResolveInfo r : getPackageManager().queryIntentActivities(view, 0)) {
+            if (r.activityInfo == null || (r.activityInfo.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) == 0) continue;
             launch(new Intent(view).setClassName(r.activityInfo.packageName, r.activityInfo.name));
             return;
         }
@@ -1176,14 +1181,7 @@ public class M3Home extends Activity {
 
     private int u(float v) { return M3Style.u(v); }
 
-    private TextView text(float sizeUnits, android.graphics.Typeface tf) {
-        TextView t = new TextView(this);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, u(sizeUnits));
-        t.setTypeface(tf);
-        t.setTextColor(M3Style.onSurface);
-        t.setIncludeFontPadding(false);
-        return t;
-    }
+    private TextView text(float size, Typeface tf) { return M3Rows.text(this, size, tf, M3Style.onSurface); }
 
     private Drawable icon(int res) {
         Drawable d = getDrawable(res);
@@ -1384,7 +1382,7 @@ public class M3Home extends Activity {
     /** Rows of the person's own add-on shown after M3 Home's picks, and in the add-on's own order without them. */
     private static final int OWN_ROWS = 15, OWN_ROWS_ALONE = 25;
     /** What For you asks for by id: not repeated further down. */
-    private static final List<String> FOR_YOU_IDS = java.util.Arrays.asList("recs_movies_for_you", "recs_series_for_you",
+    private static final List<String> FOR_YOU_IDS = Arrays.asList("recs_movies_for_you", "recs_series_for_you",
             "recs_recent_1_movies", "recs_recent_1_series", "snoak_top100_movies", "snoak_top100_series");
 
     /** M3 Home's rows for Movies (1) or Shows (2): title and catalog id. */
@@ -1398,7 +1396,7 @@ public class M3Home extends Activity {
 
     /** M3 Home's own rows first, those the add-on has; then the rest of the add-on's rows, in its order. */
     private void addPicks(Page gen, int t) {
-        java.util.Set<String> skip = new java.util.HashSet<>(FOR_YOU_IDS);
+        Set<String> skip = new HashSet<>(FOR_YOU_IDS);
         String type = t == 1 ? "movie" : "series";
         String[][] picks = picks(t);
         for (int i = 0; i < picks.length; i++) {
@@ -1415,7 +1413,7 @@ public class M3Home extends Activity {
 
     /** Only the add-on's rows, in its order. M3 Home's rows when the add-on can't be read. */
     private void addOwnOrder(Page gen, int t) {
-        addOwn(gen, all -> all == null ? null : M3Data.forTab(all, t, java.util.Collections.emptySet(), OWN_ROWS_ALONE),
+        addOwn(gen, all -> all == null ? null : M3Data.forTab(all, t, Collections.emptySet(), OWN_ROWS_ALONE),
                 () -> { addPicks(gen, t); rowsAdapter.notifyDataSetChanged(); });
     }
 
@@ -1426,7 +1424,7 @@ public class M3Home extends Activity {
     private void addOwnForYou(Page gen) {
         addOwn(gen, all -> {
             if (all == null) return null;
-            java.util.Set<String> skip = new java.util.HashSet<>(FOR_YOU_IDS);
+            Set<String> skip = new HashSet<>(FOR_YOU_IDS);
             List<M3Data.Catalog> l = M3Data.forTab(all, 0, skip, OWN_ROWS);
             for (M3Data.Catalog c : all) if (skip.contains(c.id)) return l;
             l.addAll(0, M3Data.forTab(all, 2, skip, 3));
@@ -1436,7 +1434,7 @@ public class M3Home extends Activity {
     }
 
     /** Adds the rows pick chooses from the add-on's catalogs, where they stand now, once its manifest is read. */
-    private void addOwn(Page gen, java.util.function.Function<List<M3Data.Catalog>, List<M3Data.Catalog>> pick, Runnable unread) {
+    private void addOwn(Page gen, Function<List<M3Data.Catalog>, List<M3Data.Catalog>> pick, Runnable unread) {
         Row placeholder = new Row("From your add-on", M3Data.TITLE);
         gen.rows.add(placeholder);
         M3Work.run(M3Work.DATA, () -> {
@@ -1452,7 +1450,7 @@ public class M3Home extends Activity {
                     gen.gaps = true;
                     if (unread == null) return;
                     if (gen == page) unread.run();
-                    else { gen.kept = false; pages[java.util.Arrays.asList(pages).indexOf(gen)] = null; }   // made afresh next time
+                    else { gen.kept = false; pages[Arrays.asList(pages).indexOf(gen)] = null; }   // made afresh next time
                     return;
                 }
                 List<Row> added = new ArrayList<>();
@@ -1489,7 +1487,7 @@ public class M3Home extends Activity {
 
     /** The search field: a tonal pill with a primary ring on focus. Typing searches as you go. */
     private void buildSearchField(LinearLayout hero) {
-        searchField = new android.widget.EditText(this);
+        searchField = new EditText(this);
         searchField.setSingleLine(true);
         searchField.setHint("Movies, shows and apps");
         searchField.setTypeface(M3Style.flex(620, 100));
@@ -1498,9 +1496,9 @@ public class M3Home extends Activity {
         searchField.setHintTextColor(M3Style.onSurfaceVar);
         searchField.setPadding(u(16), 0, u(16), 0);
         searchField.setGravity(Gravity.CENTER_VERTICAL);
-        searchField.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
-                | android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        android.graphics.drawable.Drawable ic = getDrawable(R.drawable.m3_ic_search);
+        searchField.setImeOptions(EditorInfo.IME_ACTION_SEARCH
+                | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        Drawable ic = getDrawable(R.drawable.m3_ic_search);
         if (ic != null) {
             ic = ic.mutate();
             ic.setTint(M3Style.onSurfaceVar);
@@ -1508,16 +1506,16 @@ public class M3Home extends Activity {
             searchField.setCompoundDrawablesRelative(ic, null, null, null);
             searchField.setCompoundDrawablePadding(u(10));
         }
-        android.graphics.drawable.GradientDrawable bg = M3Style.round(M3Style.surfaceHigh, 99);
+        GradientDrawable bg = M3Style.round(M3Style.surfaceHigh, 99);
         searchField.setBackground(bg);
         searchField.setOnFocusChangeListener((v, has) -> {
             bg.setStroke(has ? u(2.5f) : 0, M3Style.primary);
             if (has) setHeroShown(true);
         });
-        searchField.addTextChangedListener(new android.text.TextWatcher() {
+        searchField.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence t, int a, int b, int c) { }
             @Override public void onTextChanged(CharSequence t, int a, int b, int c) { }
-            @Override public void afterTextChanged(android.text.Editable e) {
+            @Override public void afterTextChanged(Editable e) {
                 main.removeCallbacks(searchRun);
                 main.postDelayed(searchRun, 600);
             }
@@ -1578,14 +1576,14 @@ public class M3Home extends Activity {
     }
 
     private void showKeyboard() {
-        android.view.inputmethod.InputMethodManager im =
-                (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-        if (im != null) im.showSoftInput(searchField, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+        InputMethodManager im =
+                (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (im != null) im.showSoftInput(searchField, InputMethodManager.SHOW_IMPLICIT);
     }
 
     private void hideKeyboard() {
-        android.view.inputmethod.InputMethodManager im =
-                (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        InputMethodManager im =
+                (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
         if (im != null) im.hideSoftInputFromWindow(searchField.getWindowToken(), 0);
     }
 
@@ -1651,7 +1649,7 @@ public class M3Home extends Activity {
      * Shows a row's saved copy at once, whatever its age. An old one is then fetched again behind every other row's
      * saved copy, and takes its place, unless it's the same or you are on that row by then.
      */
-    private void loadSaved(Page gen, Row r, java.util.function.BooleanSupplier fresh, java.util.function.Function<Boolean, List<Item>> read) {
+    private void loadSaved(Page gen, Row r, BooleanSupplier fresh, Function<Boolean, List<Item>> read) {
         M3Work.run(M3Work.DATA, () -> {
             if (gone(gen)) return;
             boolean done = fresh.getAsBoolean();
@@ -1843,7 +1841,7 @@ public class M3Home extends Activity {
                 && (searchField == null || searchField.getVisibility() != View.VISIBLE)) {
             Item now = liveNow();
             String k = now == null ? null : now.title + "|" + now.meta;
-            if (!java.util.Objects.equals(k, liveKey)) { noteLive(); readAgain(); }
+            if (!Objects.equals(k, liveKey)) { noteLive(); readAgain(); }
             return;
         }
         if (tab != 0 || genre != null || continueRow.items == null && !on) return;
@@ -1895,7 +1893,7 @@ public class M3Home extends Activity {
 
     /** 0: play or pause, 1: open the app, 2: next track. */
     private void mediaControl(int what) {
-        android.media.session.MediaController c = nowPlaying == null ? null : nowPlaying.controller;
+        MediaController c = nowPlaying == null ? null : nowPlaying.controller;
         if (c == null) return;
         try {
             if (what == 0) {
@@ -1923,7 +1921,7 @@ public class M3Home extends Activity {
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         float s = Math.max(w / (float) cover.getWidth(), h / (float) cover.getHeight());
         float bw = cover.getWidth() * s, bh = cover.getHeight() * s;
-        c.drawBitmap(cover, null, new android.graphics.RectF((w - bw) / 2, (h - bh) / 2, (w + bw) / 2, (h + bh) / 2), p);
+        c.drawBitmap(cover, null, new RectF((w - bw) / 2, (h - bh) / 2, (w + bw) / 2, (h + bh) / 2), p);
         c.drawColor(Color.argb(175, 0, 0, 0));
         float size = h * .74f, right = w - h * .13f, top = (h - size) / 2;
         if (full) {                                   // in the hero area (canvas px = layout units), on the right
@@ -1931,15 +1929,15 @@ public class M3Home extends Activity {
             right = w - 48 - HERO_H * .13f;
             top = HERO_TOP + (HERO_H - size) / 2;
         }
-        android.graphics.RectF box = new android.graphics.RectF(right - size, top, right, top + size);
+        RectF box = new RectF(right - size, top, right, top + size);
         Paint shadow = new Paint(Paint.ANTI_ALIAS_FLAG);
         shadow.setColor(Color.argb(120, 0, 0, 0));
-        shadow.setMaskFilter(new android.graphics.BlurMaskFilter(size * .06f, android.graphics.BlurMaskFilter.Blur.NORMAL));
-        c.drawRoundRect(new android.graphics.RectF(box.left, box.top + size * .03f, box.right, box.bottom + size * .03f),
+        shadow.setMaskFilter(new BlurMaskFilter(size * .06f, BlurMaskFilter.Blur.NORMAL));
+        c.drawRoundRect(new RectF(box.left, box.top + size * .03f, box.right, box.bottom + size * .03f),
                 size * .14f, size * .14f, shadow);
-        android.graphics.BitmapShader sh = new android.graphics.BitmapShader(cover,
-                android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP);
-        android.graphics.Matrix m = new android.graphics.Matrix();
+        BitmapShader sh = new BitmapShader(cover,
+                Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+        Matrix m = new Matrix();
         float cs = Math.max(size / cover.getWidth(), size / cover.getHeight());
         m.setScale(cs, cs);
         m.postTranslate(box.left - (cover.getWidth() * cs - size) / 2, box.top - (cover.getHeight() * cs - size) / 2);
@@ -1971,11 +1969,11 @@ public class M3Home extends Activity {
             top = HERO_TOP + (HERO_H - size) / 2;
         }
         float bw = size * 16f / 9f;
-        android.graphics.RectF box = new android.graphics.RectF(right - bw, top, right, top + size);
+        RectF box = new RectF(right - bw, top, right, top + size);
         if (card) {
-            android.graphics.BitmapShader sh = new android.graphics.BitmapShader(logo,
-                    android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP);
-            android.graphics.Matrix m = new android.graphics.Matrix();
+            BitmapShader sh = new BitmapShader(logo,
+                    Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+            Matrix m = new Matrix();
             float cs = Math.max(bw / logo.getWidth(), size / logo.getHeight());
             m.setScale(cs, cs);
             m.postTranslate(box.centerX() - logo.getWidth() * cs / 2, box.centerY() - logo.getHeight() * cs / 2);
@@ -2050,7 +2048,7 @@ public class M3Home extends Activity {
         rowsRv.stopScroll();
         LinearSmoothScroller s = new LinearSmoothScroller(this) {
             @Override protected int getVerticalSnapPreference() { return SNAP_TO_START; }
-            @Override protected float calculateSpeedPerPixel(android.util.DisplayMetrics dm) { return 90f / dm.densityDpi; }
+            @Override protected float calculateSpeedPerPixel(DisplayMetrics dm) { return 90f / dm.densityDpi; }
         };
         s.setTargetPosition(r);
         if (rowsRv.getLayoutManager() != null) rowsRv.getLayoutManager().startSmoothScroll(s);
@@ -2162,15 +2160,15 @@ public class M3Home extends Activity {
             c.clipRect(0, 0, block.getWidth(), h);
             block.draw(c);
         } catch (IllegalArgumentException | OutOfMemoryError e) { return; }   // it just changes, as before
-        android.graphics.drawable.BitmapDrawable d = new android.graphics.drawable.BitmapDrawable(getResources(), was);
+        BitmapDrawable d = new BitmapDrawable(getResources(), was);
         d.setBounds(0, 0, block.getWidth(), h);
         block.getOverlay().clear();
         block.getOverlay().add(d);
         ValueAnimator out = ValueAnimator.ofInt(255, 0);
         out.setDuration(220);
         out.addUpdateListener(a -> d.setAlpha((int) a.getAnimatedValue()));
-        out.addListener(new android.animation.AnimatorListenerAdapter() {
-            @Override public void onAnimationEnd(android.animation.Animator a) { block.getOverlay().remove(d); }
+        out.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(Animator a) { block.getOverlay().remove(d); }
         });
         out.start();
         for (View v : new View[]{heroChip, heroMetaRow, heroDesc}) {
@@ -2208,7 +2206,7 @@ public class M3Home extends Activity {
     private boolean showHeroMenu() {
         Item it = heroItem;
         if (it == null || !hasHeroMenu(it)) return false;
-        LinearLayout list = menuList(it.title);
+        LinearLayout list = M3SettingsMenu.empty(this, it.title);
         if (it == nowItem) {
             if (nowPlaying == null) return false;
             addMenuRow(list, R.drawable.m3_ic_open, "Open " + nowPlaying.appLabel, null, () -> mediaControl(1));
@@ -2264,7 +2262,7 @@ public class M3Home extends Activity {
         heroTitle.setVisibility(b == null ? View.VISIBLE : View.INVISIBLE);
         if (b == null) return;
         float k = Math.min(u(LOGO_W) / (float) b.getWidth(), u(LOGO_H) / (float) b.getHeight());
-        android.view.ViewGroup.LayoutParams lp = heroLogo.getLayoutParams();
+        ViewGroup.LayoutParams lp = heroLogo.getLayoutParams();
         lp.width = Math.round(b.getWidth() * k);
         lp.height = Math.round(b.getHeight() * k);
         heroLogo.setLayoutParams(lp);
@@ -2304,7 +2302,7 @@ public class M3Home extends Activity {
     private void loadBackdrop() {
         if (!heroShown) return;                       // nobody would see it; done when the hero comes back
         String url = backdropUrl;
-        if (java.util.Objects.equals(url, composedUrl)) return;
+        if (Objects.equals(url, composedUrl)) return;
         composedUrl = url;
         boolean seeds = backdropSeeds;
         if (url == null) { compose(null, seeds); return; }
@@ -2407,12 +2405,24 @@ public class M3Home extends Activity {
         int from = heroColor;
         heroColor = color;
         if (heroColorAnim != null) heroColorAnim.cancel();
-        if (from == 0) { heroBg.setColor(color); heroColorAnim = android.animation.ValueAnimator.ofInt(0); return; }
-        heroColorAnim = android.animation.ValueAnimator.ofArgb(from, color);
+        if (from == 0) { heroBg.setColor(color); heroColorAnim = ValueAnimator.ofInt(0); return; }
+        heroColorAnim = ValueAnimator.ofArgb(from, color);
         heroColorAnim.setDuration(420);
         heroColorAnim.addUpdateListener(a -> heroBg.setColor((int) a.getAnimatedValue()));
         heroColorAnim.start();
     }
+
+    /** Fills w x h with the artwork, cropped to fit; what is cut is taken more from the bottom than the top. */
+    private static void drawCropped(Canvas c, Bitmap art, int w, int h) {
+        float sw = art.getWidth(), sh = art.getHeight(), s = Math.max(w / sw, h / sh);
+        float cw = w / s, ch = h / s;
+        Rect src = new Rect(Math.round((sw - cw) / 2), Math.round((sh - ch) / 3),
+                Math.round((sw + cw) / 2), Math.round((sh - ch) / 3 + ch));
+        c.drawBitmap(art, src, new RectF(0, 0, w, h), new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG));
+    }
+
+    /** 0 to 1 along a curve that is level at both ends, so a fade has no visible edge. */
+    private static float smootherstep(float t) { return t * t * t * (t * (t * 6 - 15) + 10); }
 
     /**
      * Full-bleed backdrop: the artwork filling the screen (laid out at 960x540 units, drawn at screen pixels), faded to
@@ -2426,13 +2436,9 @@ public class M3Home extends Activity {
         c.scale(K, K);
         c.drawColor(window);
         if (art == null) return out;
-        float sw = art.getWidth(), sh = art.getHeight(), s = Math.max(w / sw, h / sh);
-        float cw = w / s, ch = h / s;
-        android.graphics.Rect src = new android.graphics.Rect(Math.round((sw - cw) / 2), Math.round((sh - ch) / 3),
-                Math.round((sw + cw) / 2), Math.round((sh - ch) / 3 + ch));
-        c.drawBitmap(art, src, new android.graphics.RectF(0, 0, w, h), new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG));
+        drawCropped(c, art, w, h);
         Paint g = new Paint();
-        android.graphics.Shader.TileMode clamp = android.graphics.Shader.TileMode.CLAMP;
+        Shader.TileMode clamp = Shader.TileMode.CLAMP;
         // Dark behind the whole logo and text (they end at about .36), then a smootherstep out to nothing: bright
         // show artwork stays clear of them, with no edge where the shade stops.
         int n = 16;
@@ -2440,15 +2446,15 @@ public class M3Home extends Activity {
         float[] pos = new float[n + 1];
         for (int i = 0; i <= n; i++) {
             float t = i / (float) n;
-            cols[i] = M3Style.withAlpha(window, .95f * (1 - t * t * t * (t * (t * 6 - 15) + 10)));
+            cols[i] = M3Style.withAlpha(window, .95f * (1 - smootherstep(t)));
             pos[i] = .18f + t * .56f;
         }
         g.setDither(true);
-        g.setShader(new android.graphics.LinearGradient(0, 0, w, 0, cols, pos, clamp));
+        g.setShader(new LinearGradient(0, 0, w, 0, cols, pos, clamp));
         c.drawRect(0, 0, w, h, g);
-        g.setShader(new android.graphics.LinearGradient(0, h * .4f, 0, FULL_H, Color.TRANSPARENT, window, clamp));
+        g.setShader(new LinearGradient(0, h * .4f, 0, FULL_H, Color.TRANSPARENT, window, clamp));
         c.drawRect(0, h * .4f, w, h, g);
-        g.setShader(new android.graphics.LinearGradient(0, 0, 0, h * .2f, M3Style.withAlpha(window, .6f), Color.TRANSPARENT, clamp));
+        g.setShader(new LinearGradient(0, 0, 0, h * .2f, M3Style.withAlpha(window, .6f), Color.TRANSPARENT, clamp));
         c.drawRect(0, 0, w, h * .2f, g);
         return out;
     }
@@ -2465,19 +2471,15 @@ public class M3Home extends Activity {
         if (art == null) return out;                  // see-through: the plain card
         Canvas c = new Canvas(out);
         c.scale(K, K);
-        android.graphics.Path clip = new android.graphics.Path();
-        clip.addRoundRect(new android.graphics.RectF(0, 0, w, h), new float[]{0, 0, rad, rad, rad, rad, 0, 0},
-                android.graphics.Path.Direction.CW);
+        Path clip = new Path();
+        clip.addRoundRect(new RectF(0, 0, w, h), new float[]{0, 0, rad, rad, rad, rad, 0, 0},
+                Path.Direction.CW);
         c.clipPath(clip);
-        float sw = art.getWidth(), sh = art.getHeight(), s = Math.max(w / sw, h / sh);
-        float cw = w / s, ch = h / s;
-        android.graphics.Rect src = new android.graphics.Rect(Math.round((sw - cw) / 2), Math.round((sh - ch) / 3),
-                Math.round((sw + cw) / 2), Math.round((sh - ch) / 3 + ch));
-        c.drawBitmap(art, src, new android.graphics.RectF(0, 0, w, h), new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG));
+        drawCropped(c, art, w, h);
         Paint g = new Paint();
-        android.graphics.Shader.TileMode clamp = android.graphics.Shader.TileMode.CLAMP;
+        Shader.TileMode clamp = Shader.TileMode.CLAMP;
         // Keeps the page dots readable: a shade that doesn't depend on the card colour.
-        g.setShader(new android.graphics.LinearGradient(0, h * .7f, 0, h, Color.TRANSPARENT,
+        g.setShader(new LinearGradient(0, h * .7f, 0, h, Color.TRANSPARENT,
                 Color.argb(110, 0, 0, 0), clamp));
         c.drawRect(0, h * .7f, w, h, g);
         // Fade the art out to nothing on the left along a smootherstep curve: level at both ends, no edge or knee.
@@ -2486,12 +2488,12 @@ public class M3Home extends Activity {
         float[] pos = new float[n + 1];
         for (int i = 0; i <= n; i++) {
             float t = i / (float) n;
-            cols[i] = Color.argb(Math.round(255 * t * t * t * (t * (t * 6 - 15) + 10)), 0, 0, 0);
+            cols[i] = Color.argb(Math.round(255 * smootherstep(t)), 0, 0, 0);
             pos[i] = t * .68f;
         }
-        g.setShader(new android.graphics.LinearGradient(0, 0, w, 0, cols, pos, clamp));
+        g.setShader(new LinearGradient(0, 0, w, 0, cols, pos, clamp));
         g.setDither(true);
-        g.setXfermode(new android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.DST_IN));
+        g.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
         c.drawRect(0, 0, w, h, g);
         return out;
     }
@@ -2589,15 +2591,33 @@ public class M3Home extends Activity {
         tabBar.moveTo(at, focused);
     }
 
+    /** A button's background and its focus ring, whose corners change together. */
+    private static final class ButtonShape {
+        final GradientDrawable fill = new GradientDrawable();
+        final M3Style.Ring ring = new M3Style.Ring();
+        private float radius = -1;
+        private ValueAnimator anim;
+
+        void setRadius(float to) {
+            radius = to;
+            fill.setCornerRadius(to);
+            ring.radius = to;
+            ring.invalidateSelf();
+        }
+
+        /** To a rounded square, or back to round ends. */
+        void morph(float round, boolean square) {
+            anim = M3Home.morph(anim, radius < 0 ? round : radius, square ? M3Style.u(12) : round,
+                    a -> setRadius((float) a.getAnimatedValue()));
+        }
+    }
+
     /**
      * A round tonal icon button (search, mic, settings, trailer). Focus: it grows, morphs to a rounded square,
      * takes the primary colour and gets an outline ring, as in the mockup.
      */
     private final class IconButton extends ImageView {
-        private final GradientDrawable shape = new GradientDrawable();
-        private final M3Style.Ring ring = new M3Style.Ring();
-        private float radius = -1;
-        private ValueAnimator anim;
+        private final ButtonShape shape = new ButtonShape();
 
         private int icRes;
 
@@ -2632,18 +2652,12 @@ public class M3Home extends Activity {
             setIcon(icon);
             setScaleType(ScaleType.FIT_CENTER);
             setFocusable(true);
-            setBackground(shape);
-            setForeground(ring);
+            setBackground(shape.fill);
+            setForeground(shape.ring);
             setOnFocusChangeListener((v, has) -> {
                 M3Style.springScale(this, has ? 1.12f : 1f);
                 paint();
-                float full = getHeight() / 2f, to = has ? u(12) : full;
-                anim = morph(anim, radius < 0 ? full : radius, to, a -> {
-                    radius = (float) a.getAnimatedValue();
-                    shape.setCornerRadius(radius);
-                    ring.radius = radius;
-                    ring.invalidateSelf();
-                });
+                shape.morph(getHeight() / 2f, has);
             });
         }
 
@@ -2651,14 +2665,14 @@ public class M3Home extends Activity {
             super.onSizeChanged(w, h, ow, oh);
             int p = Math.round(h * .27f);
             setPadding(p, p, p, p);
-            if (!isFocused()) { radius = h / 2f; shape.setCornerRadius(radius); ring.radius = radius; }
+            if (!isFocused()) shape.setRadius(h / 2f);
         }
 
         void paint() {
             boolean f = isFocused();
-            shape.setColor(f ? M3Style.primary : M3Style.surfaceHigh);
+            shape.fill.setColor(f ? M3Style.primary : M3Style.surfaceHigh);
             setImageTintList(ColorStateList.valueOf(f ? M3Style.onPrimary : M3Style.onSurface));
-            ring.set(f, M3Style.onSurface, u(2));
+            shape.ring.set(f, M3Style.onSurface, u(2));
         }
     }
 
@@ -2667,13 +2681,10 @@ public class M3Home extends Activity {
      * outline ring; the filled one also squares up a little, as in the mockup.
      */
     private final class PillButton extends TextView {
-        private final GradientDrawable shape = new GradientDrawable();
-        private final M3Style.Ring ring = new M3Style.Ring();
+        private final ButtonShape shape = new ButtonShape();
         private final boolean filled;
         private Drawable ic;
         private int icRes;
-        private float radius = -1;
-        private ValueAnimator anim;
 
         PillButton(Context c, int icon, boolean filled) {
             super(c);
@@ -2686,24 +2697,18 @@ public class M3Home extends Activity {
             setIncludeFontPadding(false);
             setPadding(u(filled ? 16 : 14), 0, u(filled ? 20 : 17), 0);
             setFocusable(true);
-            setBackground(shape);
-            setForeground(ring);
+            setBackground(shape.fill);
+            setForeground(shape.ring);
             setOnFocusChangeListener((v, has) -> {
                 M3Style.springScale(this, has ? 1.08f : 1f);
                 paint();
-                float full = getHeight() / 2f, to = has && filled ? u(12) : full;
-                anim = morph(anim, radius < 0 ? full : radius, to, a -> {
-                    radius = (float) a.getAnimatedValue();
-                    shape.setCornerRadius(radius);
-                    ring.radius = radius;
-                    ring.invalidateSelf();
-                });
+                shape.morph(getHeight() / 2f, has && filled);
             });
         }
 
         @Override protected void onSizeChanged(int w, int h, int ow, int oh) {
             super.onSizeChanged(w, h, ow, oh);
-            if (!isFocused()) { radius = h / 2f; shape.setCornerRadius(radius); ring.radius = radius; }
+            if (!isFocused()) shape.setRadius(h / 2f);
         }
 
         void setIcon(int res) {
@@ -2718,10 +2723,10 @@ public class M3Home extends Activity {
         void paint() {
             int bgc = filled ? M3Style.primary : M3Style.secondaryContainer;
             int fg = filled ? M3Style.onPrimary : M3Style.onSecondaryContainer;
-            shape.setColor(bgc);
+            shape.fill.setColor(bgc);
             setTextColor(fg);
             if (ic != null) ic.setTint(fg);
-            ring.set(isFocused(), M3Style.onSurface, u(2));
+            shape.ring.set(isFocused(), M3Style.onSurface, u(2));
         }
     }
 
@@ -2748,13 +2753,10 @@ public class M3Home extends Activity {
         final ImageView appImage;
         final TextView title, meta, appLabel, badge;
         final WaveProgress wave;
-        final M3Style.RoundOutline outline;
         private volatile String photoUrl;     // the image threads look too, to skip a card that moved on
-        private float r;
         private ValueAnimator anim;
         Item item;
         Row row;
-
 
         Card(Context c, int kind) {
             super(c);
@@ -2764,9 +2766,8 @@ public class M3Home extends Activity {
             setClipChildren(false);
             boolean land = kind == M3Data.LAND || kind == M3Data.CONTINUE;
             radius = u(kind == M3Data.GENRE ? 0 : kind == M3Data.FEATURE ? 22 : 12);
-            r = radius;
             int[] s = cardSize(kind);
-            outline = new M3Style.RoundOutline(radius);
+            M3Style.RoundOutline outline = new M3Style.RoundOutline(radius);
             // Shapes the focus shadow; genre shapes cast none (a box shadow would show behind the lobes).
             setOutlineProvider(kind == M3Data.GENRE || kind == M3Data.CIRCLE ? null : outline);
 
@@ -2784,71 +2785,16 @@ public class M3Home extends Activity {
             wave = new WaveProgress(c);
 
             if (land) {
-                // The tile colour sits only behind the info strip: under the picture it would be painted for nothing.
-                tileRadius(radius);
-                picture.setBackground(photo);
-                addView(picture, new LayoutParams(-1, Math.round(s[0] * 9f / 16f)));
-                LinearLayout info = new LinearLayout(c);
-                info.setOrientation(VERTICAL);
-                info.setPadding(u(10), u(7), u(10), u(7));
-                info.setBackground(strip);
-                addView(info, new LayoutParams(-1, -1));
-                title.setMaxLines(1);
-                title.setEllipsize(TextUtils.TruncateAt.END);
-                info.addView(title);
-                meta.setMaxLines(1);
-                meta.setEllipsize(TextUtils.TruncateAt.END);
-                LayoutParams mp = new LayoutParams(-1, -2);
-                mp.topMargin = u(3);
-                info.addView(meta, mp);
-                if (kind == M3Data.CONTINUE) {
-                    LayoutParams wp = new LayoutParams(-1, u(8));
-                    wp.topMargin = u(5);
-                    info.addView(wave, wp);
-                    // Time left as a pill on the picture, as in the mockup.
-                    badge.setPadding(u(7), u(3), u(7), u(3));
-                    FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
-                    bp.setMargins(u(8), u(8), 0, 0);
-                    picture.addView(badge, bp);
-                }
+                layoutLand(s);
             } else if (kind == M3Data.TITLE) {
                 picture.setBackground(photo);             // artwork and logo, drawn once into one picture
                 addView(picture, new LayoutParams(-1, -1));
             } else if (kind == M3Data.GENRE) {
-                setGravity(Gravity.CENTER_HORIZONTAL);
-                picture.setBackground(shape);
-                addView(picture, new LayoutParams(s[0], s[0]));
-                title.setGravity(Gravity.CENTER);
-                LayoutParams tp = new LayoutParams(-1, -2);
-                tp.topMargin = u(7);
-                addView(title, tp);
-            } else if (kind == M3Data.CIRCLE) {        // an app: its icon in a circle, its name under it
-                setGravity(Gravity.CENTER_HORIZONTAL);
-                tile.setCornerRadius(u(36));
-                picture.setBackground(tile);
-                picture.addView(appImage, new FrameLayout.LayoutParams(-1, -1));
-                addView(picture, new LayoutParams(u(72), u(72)));
-                title.setTextSize(TypedValue.COMPLEX_UNIT_PX, u(9.5f));
-                title.setGravity(Gravity.CENTER);
-                title.setMaxLines(1);
-                title.setEllipsize(TextUtils.TruncateAt.END);
-                LayoutParams tp = new LayoutParams(-1, -2);
-                tp.topMargin = u(8);
-                addView(title, tp);
-            } else {                                   // APP and FEATURE: a banner, clipped to the tile
-                // The box is clipped, not the card: the card's focus ring is drawn outside it.
-                box = new FrameLayout(c);
-                box.setOutlineProvider(outline);
-                box.setClipToOutline(true);
-                setBackground(tile);                  // dropped in bind() when a banner covers it
-                tile.setCornerRadius(radius);
-                addView(box, new LayoutParams(-1, -1));
-                box.addView(appImage, new FrameLayout.LayoutParams(-1, -1));
-                FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-                lp.setMargins(u(10), 0, u(10), u(kind == M3Data.FEATURE ? 14 : 8));
-                appLabel.setMaxLines(1);
-                appLabel.setEllipsize(TextUtils.TruncateAt.END);
-                box.addView(appLabel, lp);
+                layoutGenre(s);
+            } else if (kind == M3Data.CIRCLE) {
+                layoutCircle();
+            } else {
+                layoutBanner(outline);
             }
             ring.radius = kind == M3Data.CIRCLE ? u(36) : radius;
             if (M3Data.isApp(kind)) {
@@ -2884,6 +2830,80 @@ public class M3Home extends Activity {
             });
         }
 
+        /** A picture over an info strip. */
+        private void layoutLand(int[] s) {
+            // The tile colour sits only behind the info strip: under the picture it would be painted for nothing.
+            picture.setBackground(photo);
+            addView(picture, new LayoutParams(-1, Math.round(s[0] * 9f / 16f)));
+            LinearLayout info = new LinearLayout(getContext());
+            info.setOrientation(VERTICAL);
+            info.setPadding(u(10), u(7), u(10), u(7));
+            info.setBackground(strip);
+            addView(info, new LayoutParams(-1, -1));
+            title.setMaxLines(1);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            info.addView(title);
+            meta.setMaxLines(1);
+            meta.setEllipsize(TextUtils.TruncateAt.END);
+            LayoutParams mp = new LayoutParams(-1, -2);
+            mp.topMargin = u(3);
+            info.addView(meta, mp);
+            if (kind == M3Data.CONTINUE) {
+                LayoutParams wp = new LayoutParams(-1, u(8));
+                wp.topMargin = u(5);
+                info.addView(wave, wp);
+                // Time left as a pill on the picture, as in the mockup.
+                badge.setPadding(u(7), u(3), u(7), u(3));
+                FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+                bp.setMargins(u(8), u(8), 0, 0);
+                picture.addView(badge, bp);
+            }
+        }
+
+        /** A shape filled with artwork, its name under it. */
+        private void layoutGenre(int[] s) {
+            setGravity(Gravity.CENTER_HORIZONTAL);
+            picture.setBackground(shape);
+            addView(picture, new LayoutParams(s[0], s[0]));
+            title.setGravity(Gravity.CENTER);
+            LayoutParams tp = new LayoutParams(-1, -2);
+            tp.topMargin = u(7);
+            addView(title, tp);
+        }
+
+        /** An app: its icon in a circle, its name under it. */
+        private void layoutCircle() {
+            setGravity(Gravity.CENTER_HORIZONTAL);
+            tile.setCornerRadius(u(36));
+            picture.setBackground(tile);
+            picture.addView(appImage, new FrameLayout.LayoutParams(-1, -1));
+            addView(picture, new LayoutParams(u(72), u(72)));
+            title.setTextSize(TypedValue.COMPLEX_UNIT_PX, u(9.5f));
+            title.setGravity(Gravity.CENTER);
+            title.setMaxLines(1);
+            title.setEllipsize(TextUtils.TruncateAt.END);
+            LayoutParams tp = new LayoutParams(-1, -2);
+            tp.topMargin = u(8);
+            addView(title, tp);
+        }
+
+        /** APP and FEATURE: a banner, clipped to the tile. */
+        private void layoutBanner(M3Style.RoundOutline outline) {
+            // The box is clipped, not the card: the card's focus ring is drawn outside it.
+            box = new FrameLayout(getContext());
+            box.setOutlineProvider(outline);
+            box.setClipToOutline(true);
+            setBackground(tile);                  // dropped in bind() when a banner covers it
+            tile.setCornerRadius(radius);
+            addView(box, new LayoutParams(-1, -1));
+            box.addView(appImage, new FrameLayout.LayoutParams(-1, -1));
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+            lp.setMargins(u(10), 0, u(10), u(kind == M3Data.FEATURE ? 14 : 8));
+            appLabel.setMaxLines(1);
+            appLabel.setEllipsize(TextUtils.TruncateAt.END);
+            box.addView(appLabel, lp);
+        }
+
         /** The glow, behind everything else in the card. */
         @Override public void draw(Canvas c) {
             if (glow != null) {
@@ -2896,13 +2916,7 @@ public class M3Home extends Activity {
 
         @Override protected boolean verifyDrawable(@NonNull Drawable d) { return d == glow || super.verifyDrawable(d); }
 
-        float focusScale() { return kind == M3Data.GENRE ? 1.12f : glow != null ? 1.1f : kind == M3Data.FEATURE || M3Data.isApp(kind) ? 1.03f : 1.04f; }
-
-        private void tileRadius(float r) {
-            // Rounded bottom, square top: a rounded rect plus a plain rect, not a path (paths are slow on the TV's GPU).
-            if (kind == M3Data.LAND || kind == M3Data.CONTINUE) strip.setRadius(r);
-            else tile.setCornerRadius(r);
-        }
+        float focusScale() { return kind == M3Data.GENRE ? 1.12f : glow != null ? 1.1f : kind == M3Data.FEATURE ? 1.03f : 1.04f; }
 
         private int shapeIndex() {
             int i = row == null || row.items == null ? 0 : row.items.indexOf(item);
@@ -2968,25 +2982,7 @@ public class M3Home extends Activity {
                 photo.setBitmap(ready);
                 if (ready == null) titleCard(it, w, h, key, () -> key.equals(photoUrl), b -> { if (key.equals(photoUrl)) photo.setBitmap(b); });
             } else if (kind == M3Data.LAND || kind == M3Data.CONTINUE) {
-                if (kind == M3Data.CONTINUE) {
-                    meta.setText(it.subtitle != null ? it.subtitle : it.cardTitle != null ? it.cardText : "Nuvio");
-                    badge.setText(it.cardTitle == null ? it.meta : null);
-                    badge.setVisibility(it.meta != null && it.cardTitle == null ? VISIBLE : GONE);
-                } else {
-                    meta.setText(it.cardTitle != null ? it.cardText : it.meta);
-                }
-                if (it.cardTitle != null) title.setText(it.cardTitle);     // its picture already has the title
-                wave.setVisibility(it.progress > 0 ? VISIBLE : GONE);
-                wave.progress = Math.max(0, it.progress);
-                int pw = getLayoutParams().width, ph = Math.round(pw * 9f / 16f);
-                if (it.channelLogo) {                  // a logo: fitted on its own tile, never cropped
-                    String url = "logo|" + it.wide;
-                    photoUrl = url;
-                    photo.setBitmap(null);
-                    M3Images.logo(it.wide, pw, ph, b -> { if (url.equals(photoUrl)) photo.setBitmap(b); });
-                } else {
-                    loadPicture(it.wide, pw, ph, it.cardTitle, photo::setBitmap);
-                }
+                bindLand(it);
             } else if (kind == M3Data.GENRE) {
                 float[] sh = SHAPES[shapeIndex()];
                 M3Style.ShapeImage fresh = new M3Style.ShapeImage((int) sh[0], sh[1], M3Style.primaryContainer);
@@ -3001,34 +2997,60 @@ public class M3Home extends Activity {
                 appImage.setImageTintList(null);
                 appImage.setScaleType(it.icon != null ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER);
             } else {
-                appImage.setColorFilter(it.icon != null ? M3Style.SOFT : null);
-                setBackground(it.icon != null && it.banner && kind != M3Data.FEATURE ? null : tile);
-                if (it.icon != null) {
-                    appImage.setImageDrawable(it.icon);
-                    appImage.setImageTintList(null);
-                    boolean banner = it.banner;
-                    appImage.setScaleType(banner ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
-                    int p = banner ? 0 : u(kind == M3Data.FEATURE ? 34 : 12);
-                    appImage.setPadding(p, banner ? 0 : u(6), p, banner ? 0 : u(kind == M3Data.FEATURE ? 50 : 22));
-                    appLabel.setText(banner ? null : it.title);     // a banner already names the app
-                    appLabel.setGravity(Gravity.START);
-                } else {                               // "All apps": a cookie on the tonal tile
-                    appImage.setImageDrawable(cookie(32));
-                    appImage.setImageTintList(null);
-                    appImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                    appImage.setPadding(0, u(9), 0, u(29));
-                    android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder(it.title);
-                    if (it.meta != null) {
-                        int at = sb.length();
-                        sb.append("  ").append(it.meta.replace(" apps", ""));
-                        sb.setSpan(new android.text.style.ForegroundColorSpan(M3Style.withAlpha(M3Style.onPrimaryContainer, .65f)),
-                                at, sb.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                    }
-                    appLabel.setText(sb);
-                    appLabel.setGravity(Gravity.CENTER);
-                }
-                appLabel.setVisibility(appLabel.getText().length() == 0 ? GONE : VISIBLE);
+                bindBanner(it);
             }
+        }
+
+        private void bindLand(Item it) {
+            if (kind == M3Data.CONTINUE) {
+                meta.setText(it.subtitle != null ? it.subtitle : it.cardTitle != null ? it.cardText : "Nuvio");
+                badge.setText(it.cardTitle == null ? it.meta : null);
+                badge.setVisibility(it.meta != null && it.cardTitle == null ? VISIBLE : GONE);
+            } else {
+                meta.setText(it.cardTitle != null ? it.cardText : it.meta);
+            }
+            if (it.cardTitle != null) title.setText(it.cardTitle);     // its picture already has the title
+            wave.setVisibility(it.progress > 0 ? VISIBLE : GONE);
+            wave.progress = Math.max(0, it.progress);
+            int pw = getLayoutParams().width, ph = Math.round(pw * 9f / 16f);
+            if (it.channelLogo) {                  // a logo: fitted on its own tile, never cropped
+                String url = "logo|" + it.wide;
+                photoUrl = url;
+                photo.setBitmap(null);
+                M3Images.logo(it.wide, pw, ph, b -> { if (url.equals(photoUrl)) photo.setBitmap(b); });
+            } else {
+                loadPicture(it.wide, pw, ph, it.cardTitle, photo::setBitmap);
+            }
+        }
+
+        private void bindBanner(Item it) {
+            appImage.setColorFilter(it.icon != null ? M3Style.SOFT : null);
+            setBackground(it.icon != null && it.banner && kind != M3Data.FEATURE ? null : tile);
+            if (it.icon != null) {
+                appImage.setImageDrawable(it.icon);
+                appImage.setImageTintList(null);
+                boolean banner = it.banner;
+                appImage.setScaleType(banner ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.FIT_CENTER);
+                int p = banner ? 0 : u(kind == M3Data.FEATURE ? 34 : 12);
+                appImage.setPadding(p, banner ? 0 : u(6), p, banner ? 0 : u(kind == M3Data.FEATURE ? 50 : 22));
+                appLabel.setText(banner ? null : it.title);     // a banner already names the app
+                appLabel.setGravity(Gravity.START);
+            } else {                               // "All apps": a cookie on the tonal tile
+                appImage.setImageDrawable(cookie(32));
+                appImage.setImageTintList(null);
+                appImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                appImage.setPadding(0, u(9), 0, u(29));
+                SpannableStringBuilder sb = new SpannableStringBuilder(it.title);
+                if (it.meta != null) {
+                    int at = sb.length();
+                    sb.append("  ").append(it.meta.replace(" apps", ""));
+                    sb.setSpan(new ForegroundColorSpan(M3Style.withAlpha(M3Style.onPrimaryContainer, .65f)),
+                            at, sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                }
+                appLabel.setText(sb);
+                appLabel.setGravity(Gravity.CENTER);
+            }
+            appLabel.setVisibility(appLabel.getText().length() == 0 ? GONE : VISIBLE);
         }
 
         /** The cookie with the grid in it, for the tile that isn't an app. */
@@ -3036,19 +3058,19 @@ public class M3Home extends Activity {
             allShape = new M3Style.PolarShape(M3Style.primary, 9, .07f);
             allIcon = icon(R.drawable.m3_ic_apps);
             allIcon.setTint(M3Style.onPrimary);
-            android.graphics.drawable.LayerDrawable l = new android.graphics.drawable.LayerDrawable(new Drawable[]{
-                    allShape, new android.graphics.drawable.InsetDrawable(allIcon, u(size * .22f))});
+            LayerDrawable l = new LayerDrawable(new Drawable[]{
+                    allShape, new InsetDrawable(allIcon, u(size * .22f))});
             l.setLayerSize(0, u(size), u(size));
             l.setLayerSize(1, u(size), u(size));
             return l;
         }
 
         /** name: what a card says in place of a picture that is missing or fails, or null. */
-        private void loadPicture(String src, int w, int h, String name, java.util.function.Consumer<Bitmap> to) {
+        private void loadPicture(String src, int w, int h, String name, Consumer<Bitmap> to) {
             String url = M3Images.sized(src, w);
             photoUrl = url;
             to.accept(null);
-            java.util.function.BooleanSupplier mine = () -> java.util.Objects.equals(url, photoUrl);
+            BooleanSupplier mine = () -> Objects.equals(url, photoUrl);
             M3Images.loadOrNull(url, w, h, mine, b -> {
                 if (!mine.getAsBoolean()) return;
                 if (b != null) to.accept(b);
@@ -3061,7 +3083,7 @@ public class M3Home extends Activity {
     private static final class Dots extends View {
         private int index, count;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final android.graphics.RectF r = new android.graphics.RectF();
+        private final RectF r = new RectF();
 
         Dots(Context c) { super(c); }
 
@@ -3119,8 +3141,8 @@ public class M3Home extends Activity {
      * Draws a title card once, off the main thread: the artwork cropped to fill, a dark fade at the bottom left,
      * and the title's logo there (or its name in display type when the catalog has no logo).
      */
-    private void titleCard(Item it, int w, int h, String key, java.util.function.BooleanSupplier wanted,
-                           java.util.function.Consumer<Bitmap> done) {
+    private void titleCard(Item it, int w, int h, String key, BooleanSupplier wanted,
+                           Consumer<Bitmap> done) {
         int fill = M3Style.surfaceHigh;
         M3Images.loadOrNull(M3Images.sized(it.wide, w), w, h, wanted, art -> {
             String logo = it.logo == null ? null : it.logo.replaceFirst("/t/p/[a-z0-9]+/", "/t/p/w300/");
@@ -3142,12 +3164,12 @@ public class M3Home extends Activity {
         Paint p = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
         if (art != null) {
             float sw = art.getWidth(), sh = art.getHeight(), s = Math.max(w / sw, h / sh), cw = w / s, ch = h / s;
-            c.drawBitmap(art, new android.graphics.Rect(Math.round((sw - cw) / 2), Math.round((sh - ch) / 2),
-                    Math.round((sw + cw) / 2), Math.round((sh + ch) / 2)), new android.graphics.RectF(0, 0, w, h), p);
+            c.drawBitmap(art, new Rect(Math.round((sw - cw) / 2), Math.round((sh - ch) / 2),
+                    Math.round((sw + cw) / 2), Math.round((sh + ch) / 2)), new RectF(0, 0, w, h), p);
         }
         Paint g = new Paint();
-        g.setShader(new android.graphics.LinearGradient(0, h, w * .35f, h * .25f, Color.argb(190, 0, 0, 0),
-                Color.TRANSPARENT, android.graphics.Shader.TileMode.CLAMP));
+        g.setShader(new LinearGradient(0, h, w * .35f, h * .25f, Color.argb(190, 0, 0, 0),
+                Color.TRANSPARENT, Shader.TileMode.CLAMP));
         c.drawRect(0, 0, w, h, g);
         float pad = h * .09f;
         if (logo != null) {
@@ -3155,9 +3177,9 @@ public class M3Home extends Activity {
             float lw = logo.getWidth() * s, lh = logo.getHeight() * s;
             p.setShadowLayer(h * .05f, 0, 0, Color.argb(150, 0, 0, 0));
             p.setColorFilter(M3Style.SOFT);
-            c.drawBitmap(logo, null, new android.graphics.RectF(pad, h - pad - lh, pad + lw, h - pad), p);
+            c.drawBitmap(logo, null, new RectF(pad, h - pad - lh, pad + lw, h - pad), p);
         } else {
-            android.text.TextPaint t = new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
+            TextPaint t = new TextPaint(Paint.ANTI_ALIAS_FLAG);
             t.setTypeface(M3Style.flex(900, 118));
             t.setTextSize(h * .16f);
             t.setColor(M3Style.SOFT_WHITE);
@@ -3168,7 +3190,7 @@ public class M3Home extends Activity {
                 c.drawText(name, pad, h - pad - t.descent(), t);
             } else {                              // long names (YouTube videos): two smaller lines, then "…"
                 t.setTextSize(h * .115f);
-                android.text.StaticLayout sl = android.text.StaticLayout.Builder.obtain(name, 0, name.length(), t, room)
+                StaticLayout sl = StaticLayout.Builder.obtain(name, 0, name.length(), t, room)
                         .setMaxLines(2).setEllipsize(TextUtils.TruncateAt.END).setLineSpacing(0, .92f).build();
                 c.save();
                 c.translate(pad, h - pad - sl.getHeight());

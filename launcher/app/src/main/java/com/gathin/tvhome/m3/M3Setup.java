@@ -7,18 +7,15 @@ import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.res.ColorStateList;
+import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.text.InputType;
-import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.KeyEvent;
 import android.view.View;
-import android.view.inputmethod.EditorInfo;
-import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -103,14 +100,7 @@ public class M3Setup extends Activity {
 
     private int u(float v) { return M3Style.u(v); }
 
-    private TextView text(float size, android.graphics.Typeface tf, int color) {
-        TextView t = new TextView(this);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, u(size));
-        t.setTypeface(tf);
-        t.setTextColor(color);
-        t.setIncludeFontPadding(false);
-        return t;
-    }
+    private TextView text(float size, Typeface tf, int color) { return M3Rows.text(this, size, tf, color); }
 
     private void build() {
         root = new FrameLayout(this);
@@ -329,72 +319,33 @@ public class M3Setup extends Activity {
     private void live() {
         rowsPage(stepChip(2), "Live TV\napps", "Which apps do you watch Live TV in? Each gets a card on the Live tab. "
                 + "Pick any number, or none, then press Left for Next.", R.drawable.m3_ic_live);
-        PackageManager pm = getPackageManager();
-        List<String> suggested = new ArrayList<>(), others = new ArrayList<>();
-        Set<String> tvInputApps = new LinkedHashSet<>();
-        for (ResolveInfo ri : pm.queryIntentServices(new Intent("android.media.tv.TvInputService"), 0))
-            tvInputApps.add(ri.serviceInfo.packageName);
-        for (ResolveInfo ri : pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN)
-                .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER), 0)) {
-            String p = ri.activityInfo.packageName;
-            if (p.equals(getPackageName()) || suggested.contains(p) || others.contains(p)) continue;
-            if (M3Data.KNOWN_LIVE.contains(p) || tvInputApps.contains(p) || liveChosen.contains(p)) suggested.add(p);
-            else others.add(p);
-        }
-        if (!suggested.isEmpty()) rows.section("Suggested");
-        for (String p : suggested) liveRow(p);
-        others.sort((a, b) -> label(a).compareToIgnoreCase(label(b)));
-        if (!others.isEmpty()) rows.section("Other apps");
-        for (String p : others) liveRow(p);
+        LiveApps apps = new LiveApps(this, liveChosen);
+        if (!apps.suggested.isEmpty()) rows.section("Suggested");
+        for (String p : apps.suggested) liveRow(p);
+        if (!apps.others.isEmpty()) rows.section("Other apps");
+        for (String p : apps.others) liveRow(p);
         pill("Next", R.drawable.m3_ic_next, () -> {
-            List<String> keep = new ArrayList<>();
-            for (String p : suggested) if (liveChosen.contains(p)) keep.add(p);
-            for (String p : others) if (liveChosen.contains(p)) keep.add(p);
-            M3Data.setLiveApps(this, keep);
+            M3Data.setLiveApps(this, apps.kept(liveChosen));
             show(XPERIENCE);
         });
         rowsDone(0);
-        if (suggested.isEmpty() && others.isEmpty()) buttons.getChildAt(0).requestFocus();
+        if (apps.suggested.isEmpty() && apps.others.isEmpty()) buttons.getChildAt(0).requestFocus();
     }
 
     private void liveRow(String pkg) {
         M3Switch sw = new M3Switch(this, liveChosen.contains(pkg));
-        rows.row(0, M3Data.appIcon(this, pkg), label(pkg), null, sw, null, () -> {
+        rows.row(0, M3Data.appIcon(this, pkg), M3Data.appLabel(this, pkg), null, sw, null, () -> {
             if (!liveChosen.remove(pkg)) liveChosen.add(pkg);
             sw.set(liveChosen.contains(pkg));
         }, null);
-    }
-
-    private String label(String pkg) {
-        try {
-            PackageManager pm = getPackageManager();
-            return String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)));
-        } catch (PackageManager.NameNotFoundException e) {
-            return pkg;
-        }
     }
 
     private void xperience() {
         rowsPage(stepChip(3), "Connect\nXperience", "Your Xperience add-on picks the movies and shows on For you, and "
                 + "powers search. Paste your add-on's link: it ends in /manifest.json. Tip: the Google TV app on your "
                 + "phone has a keyboard, so you can paste it from there.", R.drawable.m3_ic_search);
-        EditText field = new EditText(this);
-        field.setSingleLine(true);
-        field.setHint("https://…/manifest.json");
-        field.setHintTextColor(M3Style.onSurfaceVar);
-        field.setTextColor(M3Style.onSurface);
-        field.setTextSize(TypedValue.COMPLEX_UNIT_PX, u(11));
-        field.setTypeface(M3Style.flex(500, 100));
-        field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        field.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
-        field.setPadding(u(16), 0, u(16), 0);
-        Runnable paint = () -> {
-            android.graphics.drawable.GradientDrawable g = M3Style.round(M3Style.surfaceHighest, 99);
-            if (field.isFocused()) g.setStroke(u(2), M3Style.primary);
-            field.setBackground(g);
-        };
-        field.setOnFocusChangeListener((v, has) -> paint.run());
-        paint.run();
+        EditText field = M3Rows.field(this, "https://…/manifest.json",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         rows.section("Your add-on's link");
         rows.list.addView(field, new LinearLayout.LayoutParams(-1, u(38)));
         Runnable connect = () -> {
@@ -416,14 +367,7 @@ public class M3Setup extends Activity {
                 });
             });
         };
-        field.setOnEditorActionListener((v, id, e) -> {
-            if (id == EditorInfo.IME_ACTION_DONE || (e != null && e.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
-                ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(field.getWindowToken(), 0);
-                connect.run();
-                return true;
-            }
-            return false;
-        });
+        M3Rows.onDone(field, connect);
         pill("Connect", R.drawable.m3_ic_next, connect);
         pill(M3Data.hasXperience(this) ? "Keep current" : "Skip", 0, () -> show(HOME));
         rowsDone(0);
@@ -511,7 +455,7 @@ public class M3Setup extends Activity {
     private void useHelper() {
         String stock = stockHome();
         getSharedPreferences("m3", MODE_PRIVATE).edit().putString("stock_home_redirect", stock).apply();
-        com.gathin.tvhome.HomeKeyService.reload();    // already on: it takes the new launcher now
+        HomeKeyService.reload();    // already on: it takes the new launcher now
         homeResult = "The Home button helper sends Home here.";
         try {
             startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
@@ -543,9 +487,9 @@ public class M3Setup extends Activity {
                 if (!home.startsWith(pkg + "/")) {
                     // The TV's own launcher still wins (Google TV's does): turning it off is the person's call.
                     String stock = home.contains("/") ? home.substring(0, home.indexOf('/')) : stockHome();
-                    boolean off = !stock.isEmpty() && ask("Turn off " + label(stock) + "?",
+                    boolean off = !stock.isEmpty() && ask("Turn off " + M3Data.appLabel(this, stock) + "?",
                             "The TV's own launcher still answers the Home button. Turn it off so M3 Home can? To bring "
-                                    + "it back: Settings › Apps › See all apps › Show system apps › " + label(stock)
+                                    + "it back: Settings › Apps › See all apps › Show system apps › " + M3Data.appLabel(this, stock)
                                     + " › Enable. Do that before uninstalling M3 Home.", "Turn it off", "Keep it");
                     if (off) {
                         adb.shell("pm disable-user --user 0 " + stock);

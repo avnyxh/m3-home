@@ -9,8 +9,10 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
+import android.graphics.ColorFilter;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PixelFormat;
 import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
@@ -27,11 +29,9 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.text.format.DateFormat;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
-import android.view.ViewGroup;
 import android.view.accessibility.CaptioningManager;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
@@ -41,6 +41,8 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.core.graphics.ColorUtils;
+
 import com.gathin.tvhome.InputNamesBridge;
 import com.gathin.tvhome.R;
 
@@ -48,6 +50,11 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 /**
  * Quick settings: what the gear on Home and the remote's Settings button open, on the right over whatever is on
@@ -64,7 +71,7 @@ public final class M3Panel extends Activity {
     private final Handler main = new Handler(Looper.getMainLooper());
     private AudioManager audio;
     /** Volume steps, off the main thread and in order: Android can take a while over each with a soundbar. */
-    private final java.util.concurrent.ExecutorService steps = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final ExecutorService steps = Executors.newSingleThreadExecutor();
     private NowPlaying now;
     private View scrim;
     private LinearLayout panel, media;
@@ -296,7 +303,7 @@ public final class M3Panel extends Activity {
     }
 
     private void tileGrid() {
-        java.util.Set<String> hidden = PanelButtons.hidden(this);
+        Set<String> hidden = PanelButtons.hidden(this);
         for (String id : PanelButtons.here(this)) if (!hidden.contains(id) && !PanelButtons.needsHelper(id)) button(id);
 
         for (int i = 0; i < tiles.size(); i += 2) {
@@ -331,8 +338,8 @@ public final class M3Panel extends Activity {
     /** Where the panel's focus starts: its first button, or the volume when every button is switched off. */
     private View firstStop() { return tiles.isEmpty() ? volume : tiles.get(0); }
 
-    private void tile(int icon, String name, java.util.function.Supplier<String> status,
-                      java.util.function.BooleanSupplier on, Runnable action) {
+    private void tile(int icon, String name, Supplier<String> status,
+                      BooleanSupplier on, Runnable action) {
         Tile t = new Tile(this, icon, name, status, on);
         t.setOnClickListener(v -> { action.run(); t.refresh(true); });
         tiles.add(t);
@@ -459,14 +466,7 @@ public final class M3Panel extends Activity {
 
     private static int u(float v) { return M3Style.u(v); }
 
-    private TextView text(float size, Typeface tf) {
-        TextView t = new TextView(this);
-        t.setTextSize(TypedValue.COMPLEX_UNIT_PX, u(size));
-        t.setTypeface(tf);
-        t.setTextColor(M3Style.onSurface);
-        t.setIncludeFontPadding(false);
-        return t;
-    }
+    private TextView text(float size, Typeface tf) { return M3Rows.text(this, size, tf, M3Style.onSurface); }
 
     private TextView line(float size, Typeface tf) {
         TextView t = text(size, tf);
@@ -490,8 +490,8 @@ public final class M3Panel extends Activity {
 
     /** A setting: a pill while off; when on it fills with the page's colour, squares up, and its icon sits on a cookie. */
     private final class Tile extends LinearLayout {
-        private final java.util.function.Supplier<String> status;
-        private final java.util.function.BooleanSupplier state;
+        private final Supplier<String> status;
+        private final BooleanSupplier state;
         private final GradientDrawable back = M3Style.round(M3Style.surfaceHighest, 25);
         private final Blob blob = new Blob();
         private final M3Style.Ring ring;
@@ -501,8 +501,8 @@ public final class M3Panel extends Activity {
         private float at;
         private ValueAnimator anim;
 
-        Tile(Context c, int res, String label, java.util.function.Supplier<String> status,
-             java.util.function.BooleanSupplier state) {
+        Tile(Context c, int res, String label, Supplier<String> status,
+             BooleanSupplier state) {
             super(c);
             this.status = status;
             this.state = state;
@@ -558,7 +558,7 @@ public final class M3Panel extends Activity {
         }
     }
 
-    private static int mix(int a, int b, float t) { return androidx.core.graphics.ColorUtils.blendARGB(a, b, t); }
+    private static int mix(int a, int b, float t) { return ColorUtils.blendARGB(a, b, t); }
 
     /** A circle that grows the cookie's nine bumps. */
     private static final class Blob extends Drawable {
@@ -586,8 +586,8 @@ public final class M3Panel extends Activity {
         }
 
         @Override public void setAlpha(int a) { p.setAlpha(a); }
-        @Override public void setColorFilter(android.graphics.ColorFilter f) { p.setColorFilter(f); }
-        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+        @Override public void setColorFilter(ColorFilter f) { p.setColorFilter(f); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
 
     private static final class RoundButton extends ImageView {

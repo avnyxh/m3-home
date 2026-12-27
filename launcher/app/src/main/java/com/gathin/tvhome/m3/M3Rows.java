@@ -1,13 +1,17 @@
 package com.gathin.tvhome.m3;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -16,6 +20,7 @@ import android.widget.TextView;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.IntConsumer;
 
 /**
  * The list on the right of Launcher settings and of the setup wizard: rows under one heading form a Material 3
@@ -61,6 +66,39 @@ final class M3Rows {
         return t;
     }
 
+    /** A pill-shaped text field with an outline while focused. */
+    static EditText field(Activity a, String hint, int type) {
+        EditText field = new EditText(a);
+        field.setSingleLine(true);
+        field.setHint(hint);
+        field.setHintTextColor(M3Style.onSurfaceVar);
+        field.setTextColor(M3Style.onSurface);
+        field.setTextSize(TypedValue.COMPLEX_UNIT_PX, u(11));
+        field.setTypeface(M3Style.flex(500, 100));
+        field.setInputType(type);
+        field.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
+        field.setPadding(u(16), 0, u(16), 0);
+        Runnable paint = () -> {
+            GradientDrawable g = M3Style.round(M3Style.surfaceHighest, 99);
+            if (field.isFocused()) g.setStroke(u(2), M3Style.primary);
+            field.setBackground(g);
+        };
+        field.setOnFocusChangeListener((v, has) -> paint.run());
+        paint.run();
+        return field;
+    }
+
+    /** The keyboard's Done key: puts the keyboard away and runs the page's action. */
+    static void onDone(EditText field, Runnable action) {
+        field.setOnEditorActionListener((v, id, e) -> {
+            boolean done = id == EditorInfo.IME_ACTION_DONE || e != null && e.getKeyCode() == KeyEvent.KEYCODE_ENTER;
+            if (!done) return false;
+            field.getContext().getSystemService(InputMethodManager.class).hideSoftInputFromWindow(field.getWindowToken(), 0);
+            action.run();
+            return true;
+        });
+    }
+
     void clear() {
         list.removeAllViews();
         shapes.clear();
@@ -79,7 +117,7 @@ final class M3Rows {
      * OK runs onOk; Left and Right run onSide, for choices.
      */
     LinearLayout row(int icon, Drawable app, String name, String value, M3Switch sw, Runnable onFocus, Runnable onOk,
-            java.util.function.IntConsumer onSide) {
+            IntConsumer onSide) {
         LinearLayout r = new LinearLayout(a);
         r.setGravity(Gravity.CENTER_VERTICAL);
         boolean pic = icon != 0 || app != null;
@@ -90,7 +128,7 @@ final class M3Rows {
         if (app != null) ic.setImageDrawable(app);
         int inset = app != null ? u(1) : u(7);
         ic.setPadding(inset, inset, inset, inset);
-        android.graphics.drawable.GradientDrawable icBg = M3Style.round(M3Style.secondaryContainer, 99);
+        GradientDrawable icBg = M3Style.round(M3Style.secondaryContainer, 99);
         if (app == null) ic.setBackground(icBg);
         r.addView(ic, new LinearLayout.LayoutParams(pic ? u(29) : 0, u(29)));
         TextView n = M3Rows.text(a, 12, M3Style.flex(680, 100), M3Style.onSurface);
@@ -102,10 +140,10 @@ final class M3Rows {
         v.setText(value);
         if (sw == null) r.addView(v);
         else r.addView(sw, new LinearLayout.LayoutParams(u(M3Switch.W), u(M3Switch.H)));
-        android.graphics.drawable.GradientDrawable bg = M3Style.round(M3Style.surfaceContainer, INNER);
+        GradientDrawable bg = M3Style.round(M3Style.surfaceContainer, INNER);
         r.setBackground(bg);
         float[] pill = {0};                           // 0: its segment's corners, 1: a pill
-        android.animation.ValueAnimator[] morph = new android.animation.ValueAnimator[1];
+        ValueAnimator[] morph = new ValueAnimator[1];
         Runnable shape = () -> {
             int i = list.indexOfChild(r);
             boolean first = i <= 0 || !(list.getChildAt(i - 1) instanceof LinearLayout);
@@ -131,7 +169,7 @@ final class M3Rows {
             paint.run();
             M3Style.springScale(x, has ? 1.02f : 1f);
             if (morph[0] != null) morph[0].cancel();
-            morph[0] = android.animation.ValueAnimator.ofFloat(pill[0], has ? 1 : 0);
+            morph[0] = ValueAnimator.ofFloat(pill[0], has ? 1 : 0);
             morph[0].setDuration(200);
             morph[0].addUpdateListener(a -> { pill[0] = (float) a.getAnimatedValue(); shape.run(); });
             morph[0].start();

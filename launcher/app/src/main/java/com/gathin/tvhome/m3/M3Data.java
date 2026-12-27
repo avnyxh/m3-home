@@ -8,29 +8,53 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.database.Cursor;
+import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Shader;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.media.tv.TvContract;
+import android.media.tv.TvInputInfo;
+import android.media.tv.TvInputManager;
 import android.net.Uri;
+import android.os.SystemClock;
+import android.provider.Settings;
 import android.util.Log;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.UnsupportedEncodingException;
 import java.net.HttpURLConnection;
+import java.net.URISyntaxException;
 import java.net.URL;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Predicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Where every row comes from:
@@ -180,7 +204,7 @@ public final class M3Data {
     static boolean sameTitles(List<Item> a, List<Item> b) {
         if (a.size() != b.size()) return false;
         for (int i = 0; i < a.size(); i++)
-            if (!java.util.Objects.equals(a.get(i).title, b.get(i).title) || !java.util.Objects.equals(a.get(i).wide, b.get(i).wide)) return false;
+            if (!Objects.equals(a.get(i).title, b.get(i).title) || !Objects.equals(a.get(i).wide, b.get(i).wide)) return false;
         return true;
     }
 
@@ -217,7 +241,7 @@ public final class M3Data {
         if (json == null) return false;
         try {
             return new JSONObject(json).optJSONArray(list) != null;
-        } catch (org.json.JSONException e) {
+        } catch (JSONException e) {
             return false;
         }
     }
@@ -243,9 +267,9 @@ public final class M3Data {
         if (catalog == null) return out;
         try {
             String base = manifest.substring(0, manifest.length() - "manifest.json".length());
-            String q = java.net.URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20");
+            String q = URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20");
             return parse(fetch(base + "catalog/" + type + "/" + segment(catalog) + "/search=" + q + ".json"), type, catalog, false);
-        } catch (Exception e) {
+        } catch (UnsupportedEncodingException | RuntimeException e) {
             Log.w(TAG, "search: " + e.getClass().getSimpleName());
             return out;
         }
@@ -269,7 +293,7 @@ public final class M3Data {
         return m;
     }
 
-    private static final java.util.concurrent.atomic.AtomicBoolean refreshing = new java.util.concurrent.atomic.AtomicBoolean();
+    private static final AtomicBoolean refreshing = new AtomicBoolean();
 
     private static String fetchManifest(Context c, String manifest, File f) {
         String m = fetch(manifest);
@@ -300,7 +324,7 @@ public final class M3Data {
             JSONArray cats = new JSONObject(manifestJson).optJSONArray("catalogs");
             if (cats == null) return null;
             List<Catalog> out = new ArrayList<>();
-            java.util.Set<String> seen = new java.util.HashSet<>();
+            Set<String> seen = new HashSet<>();
             for (int i = 0; i < cats.length(); i++) {
                 JSONObject cat = cats.optJSONObject(i);
                 if (cat == null) continue;
@@ -317,7 +341,7 @@ public final class M3Data {
                 out.add(new Catalog(type, id, name.isEmpty() ? id : name));
             }
             return out;
-        } catch (org.json.JSONException e) {
+        } catch (JSONException e) {
             return null;                              // a web page, an error message: not a manifest
         }
     }
@@ -336,7 +360,7 @@ public final class M3Data {
     }
 
     /** The catalogs for one tab, without the ids in skip, at most max of them. */
-    static List<Catalog> forTab(List<Catalog> all, int tab, java.util.Set<String> skip, int max) {
+    static List<Catalog> forTab(List<Catalog> all, int tab, Set<String> skip, int max) {
         List<Catalog> out = new ArrayList<>();
         for (Catalog cat : all) {
             if (out.size() >= max) break;
@@ -348,8 +372,8 @@ public final class M3Data {
     /** One URL path segment. Add-ons' ids may hold slashes, spaces or anything else. */
     static String segment(String s) {
         try {
-            return java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20");
-        } catch (java.io.UnsupportedEncodingException e) {
+            return URLEncoder.encode(s, "UTF-8").replace("+", "%20");
+        } catch (UnsupportedEncodingException e) {
             return s;
         }
     }
@@ -378,7 +402,7 @@ public final class M3Data {
                     if ("search".equals(supported.optString(j))) can = true;
                 if (can) return cat.optString("id", null);
             }
-        } catch (Exception e) {
+        } catch (JSONException | RuntimeException e) {
             Log.w(TAG, "manifest: " + e.getClass().getSimpleName());
         }
         return null;
@@ -442,10 +466,10 @@ public final class M3Data {
                 it.intent = it.details;
                 out.add(it);
             }
-        } catch (Exception e) {
+        } catch (JSONException | RuntimeException e) {
             Log.w(TAG, "catalog " + catalog + ": " + e);
         }
-        if (rotate && out.size() > 1) java.util.Collections.rotate(out, catalog.hashCode() % out.size());
+        if (rotate && out.size() > 1) Collections.rotate(out, catalog.hashCode() % out.size());
         return out;
     }
 
@@ -458,7 +482,7 @@ public final class M3Data {
 
     /** The IMDb id a content id is or starts with (tt0460649, tt0460649:5:12), or null. */
     private static String imdbId(String id) {
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^(tt\\d{5,10})\\b").matcher(id == null ? "" : id);
+        Matcher m = Pattern.compile("^(tt\\d{5,10})\\b").matcher(id == null ? "" : id);
         return m.find() ? m.group(1) : null;
     }
 
@@ -473,7 +497,7 @@ public final class M3Data {
      */
     static List<ComponentName> nuvios(Context c) {
         PackageManager pm = c.getPackageManager();
-        java.util.Map<String, ComponentName> found = new java.util.HashMap<>();
+        Map<String, ComponentName> found = new HashMap<>();
         Intent link = new Intent(Intent.ACTION_VIEW, Uri.parse("nuvio://open")).addCategory(Intent.CATEGORY_BROWSABLE);
         for (ResolveInfo ri : pm.queryIntentActivities(link, 0))
             if (ri.activityInfo.exported) found.putIfAbsent(ri.activityInfo.packageName,
@@ -491,14 +515,14 @@ public final class M3Data {
         List<ComponentName> out = new ArrayList<>();
         for (String p : nuvioOrder(found.keySet()))
             if (!p.equals(c.getPackageName()) && launchIntent(c, p) != null) out.add(found.get(p));
-        nuviosAt = android.os.SystemClock.elapsedRealtime();
+        nuviosAt = SystemClock.elapsedRealtime();
         nuviosKnown = out;
         return out;
     }
 
-    static List<String> nuvioOrder(java.util.Collection<String> pkgs) {
+    static List<String> nuvioOrder(Collection<String> pkgs) {
         List<String> l = new ArrayList<>(pkgs);
-        l.sort(java.util.Comparator.comparingInt((String p) -> NUVIO_PLAY.equals(p) ? 0 : NUVIO_GITHUB.equals(p) ? 1 : 2)
+        l.sort(Comparator.comparingInt((String p) -> NUVIO_PLAY.equals(p) ? 0 : NUVIO_GITHUB.equals(p) ? 1 : 2)
                 .thenComparing(p -> p));
         return l;
     }
@@ -506,7 +530,7 @@ public final class M3Data {
     /** The package of the Nuvio in use: the one chosen, else the first there is. Null when none is installed. */
     static String nuvio(Context c) {
         List<ComponentName> all = nuviosKnown;        // a tab asks once per row: look again after a few seconds only
-        if (all == null || android.os.SystemClock.elapsedRealtime() - nuviosAt > 5000) all = nuvios(c);
+        if (all == null || SystemClock.elapsedRealtime() - nuviosAt > 5000) all = nuvios(c);
         if (all.isEmpty()) return null;
         String chosen = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_NUVIO, null);
         ComponentName use = all.get(0);
@@ -570,7 +594,7 @@ public final class M3Data {
     /** The genre tiles, each with the backdrop of its top title as artwork. */
     static List<Item> genres(Context c, boolean cached) {
         List<Item> out = new ArrayList<>();
-        java.util.Set<String> ids = new java.util.HashSet<>();
+        Set<String> ids = new HashSet<>();
         List<Catalog> own = catalogs(c);
         if (own != null) for (Catalog cat : own) ids.add(cat.id);
         for (String[] g : GENRES) {
@@ -609,7 +633,7 @@ public final class M3Data {
                 rows.add(new Object[]{cur.getString(1), cur.getString(2), cur.getString(3), cur.getString(4),
                         cur.getString(5), cur.getString(6), cur.getLong(7), cur.getLong(8), cur.getLong(9)});
             }
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             Log.w(TAG, "watch next: " + e);
         }
         rows.sort((a, b) -> Long.compare((Long) b[6], (Long) a[6]));
@@ -690,7 +714,7 @@ public final class M3Data {
                 new String[]{"_id", "package_name", "display_name"}, null, null, null)) {
             while (cur != null && cur.moveToNext())
                 if (YOUTUBE.equals(cur.getString(1))) names.put(cur.getLong(0), cur.getString(2));
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             Log.w(TAG, "channels: " + e);
         }
         Map<Long, List<Item>> byChannel = new LinkedHashMap<>();
@@ -715,7 +739,7 @@ public final class M3Data {
                 if (l == null) byChannel.put(cur.getLong(1), l = new ArrayList<>());
                 if (l.size() < 25) l.add(it);
             }
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
             Log.w(TAG, "preview programs: " + e);
         }
         List<Row> rows = new ArrayList<>();
@@ -745,7 +769,7 @@ public final class M3Data {
             if (cn == null) i.setPackage(pkg);
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             return i;
-        } catch (Exception e) {
+        } catch (URISyntaxException | RuntimeException e) {
             return null;
         }
     }
@@ -756,7 +780,7 @@ public final class M3Data {
     public static List<Item> apps(Context c) { return apps(c, false, null); }
 
     /** circles: with round icons for For you's row, instead of banners. only: just these packages, null for all. */
-    static List<Item> apps(Context c, boolean circles, java.util.Collection<String> only) {
+    static List<Item> apps(Context c, boolean circles, Collection<String> only) {
         PackageManager pm = c.getPackageManager();
         Intent q = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER);
         List<Item> out = new ArrayList<>();
@@ -772,7 +796,7 @@ public final class M3Data {
             it.icon = banner != null ? banner : ri.loadIcon(pm);
             if (circles) {
                 boolean own = a.icon != 0 || a.applicationInfo.icon != 0;   // else Android's stand-in icon
-                it.icon = new android.graphics.drawable.BitmapDrawable(c.getResources(),
+                it.icon = new BitmapDrawable(c.getResources(),
                         M3Style.circleIcon(own || banner == null ? ri.loadIcon(pm) : banner, M3Style.u(72)));
                 it.banner = false;
             }
@@ -844,7 +868,7 @@ public final class M3Data {
 
     /** saved: null until something was chosen; "" when every app was taken off. Uninstalled apps drop out. */
     static List<String> homeApps(String saved, List<String> installed) {
-        Set<String> all = new java.util.LinkedHashSet<>(installed), out = new java.util.LinkedHashSet<>();
+        Set<String> all = new LinkedHashSet<>(installed), out = new LinkedHashSet<>();
         if (saved == null) {
             for (String p : all) if (out.size() < HOME_APPS) out.add(p);
         } else {
@@ -887,8 +911,7 @@ public final class M3Data {
         Intent i = launchIntent(c, pkg);
         if (i == null) return null;
         PackageManager pm = c.getPackageManager();
-        String name = pkg;
-        try { name = String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0))); } catch (PackageManager.NameNotFoundException ignored) { }
+        String name = appLabel(c, pkg);
         Item it = new Item();
         it.title = name;
         it.subtitle = "Opens " + name;
@@ -898,7 +921,7 @@ public final class M3Data {
             it.icon = pm.getApplicationBanner(pkg);
             it.banner = it.icon != null;
             if (it.icon == null) it.icon = pm.getApplicationIcon(pkg);
-        } catch (PackageManager.NameNotFoundException ignored) {
+        } catch (PackageManager.NameNotFoundException ignored) {   // just uninstalled: the card goes at the next reading
         }
         it.intent = i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         it.play = it.intent;
@@ -943,24 +966,24 @@ public final class M3Data {
     }
 
     /** An app's icon with the launcher's rounded corners: many TV apps ship a plain square. */
-    static android.graphics.drawable.Drawable appIcon(Context c, String pkg) {
+    static Drawable appIcon(Context c, String pkg) {
         return appIcon(c, pkg, .26f);
     }
 
     /** The same, with corners of round times its size: .5 is a circle. */
-    static android.graphics.drawable.Drawable appIcon(Context c, String pkg, float round) {
+    static Drawable appIcon(Context c, String pkg, float round) {
         try {
-            android.graphics.drawable.Drawable d = c.getPackageManager().getApplicationIcon(pkg);
+            Drawable d = c.getPackageManager().getApplicationIcon(pkg);
             int size = M3Style.u(40);
-            android.graphics.Bitmap flat = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888);
+            Bitmap flat = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
             d.setBounds(0, 0, size, size);
-            d.draw(new android.graphics.Canvas(flat));
-            android.graphics.Bitmap out = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888);
-            android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
-            p.setShader(new android.graphics.BitmapShader(flat, android.graphics.Shader.TileMode.CLAMP,
-                    android.graphics.Shader.TileMode.CLAMP));
-            new android.graphics.Canvas(out).drawRoundRect(0, 0, size, size, size * round, size * round, p);
-            return new android.graphics.drawable.BitmapDrawable(c.getResources(), out);
+            d.draw(new Canvas(flat));
+            Bitmap out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+            p.setShader(new BitmapShader(flat, Shader.TileMode.CLAMP,
+                    Shader.TileMode.CLAMP));
+            new Canvas(out).drawRoundRect(0, 0, size, size, size * round, size * round, p);
+            return new BitmapDrawable(c.getResources(), out);
         } catch (PackageManager.NameNotFoundException e) {
             return null;
         }
@@ -1018,8 +1041,8 @@ public final class M3Data {
     static String topLeft(Context c) {
         String installed = null;
         try {
-            installed = android.provider.Settings.Global.getString(c.getContentResolver(), TL_INSTALLED);
-        } catch (RuntimeException ignored) { }
+            installed = Settings.Global.getString(c.getContentResolver(), TL_INSTALLED);
+        } catch (RuntimeException ignored) { /* not readable here: as if the script never wrote one */ }
         return topLeft(topLeftPick(c), installed, hasInputs(c), p -> launchIntent(c, p) != null);
     }
 
@@ -1029,7 +1052,7 @@ public final class M3Data {
     }
 
     /** The first choice that works here, else Inputs where there are any and quick actions where there are none. */
-    static String topLeft(String picked, String installed, boolean inputs, java.util.function.Predicate<String> hasApp) {
+    static String topLeft(String picked, String installed, boolean inputs, Predicate<String> hasApp) {
         for (String s : new String[]{picked, installed}) {
             if (s == null) continue;
             if (s.equals(TL_QUICK) || s.equals(TL_NONE) || s.equals(TL_INPUTS) && inputs) return s;
@@ -1040,13 +1063,13 @@ public final class M3Data {
 
     /** Whether this device has inputs to switch to (HDMI ports and the like): a TV does, a stick or a box doesn't. */
     static boolean hasInputs(Context c) {
-        android.media.tv.TvInputManager tim =
-                (android.media.tv.TvInputManager) c.getSystemService(Context.TV_INPUT_SERVICE);
+        TvInputManager tim =
+                (TvInputManager) c.getSystemService(Context.TV_INPUT_SERVICE);
         if (tim == null) return false;
         try {
-            for (android.media.tv.TvInputInfo i : tim.getTvInputList())
+            for (TvInputInfo i : tim.getTvInputList())
                 if (i.isPassthroughInput() && i.getParentId() == null) return true;
-        } catch (RuntimeException ignored) { }
+        } catch (RuntimeException ignored) { /* the TV can't list them: none */ }
         return false;
     }
 
@@ -1107,7 +1130,7 @@ public final class M3Data {
             } finally {
                 c.disconnect();
             }
-        } catch (Exception e) {
+        } catch (IOException | RuntimeException e) {
             Log.w(TAG, "fetch failed: " + e.getClass().getSimpleName());   // never log the link: it carries a token
             return null;
         }
@@ -1117,7 +1140,7 @@ public final class M3Data {
         try (FileInputStream in = new FileInputStream(f)) {
             byte[] b = M3Images.readAll(in);
             return b == null ? null : new String(b, StandardCharsets.UTF_8);
-        } catch (Exception e) {
+        } catch (IOException e) {
             return null;
         }
     }
@@ -1133,7 +1156,7 @@ public final class M3Data {
                 out.write(s.getBytes(StandardCharsets.UTF_8));
             }
             if (part.renameTo(f)) part = null;
-        } catch (java.io.IOException ignored) {        // no room: it is fetched again next time
+        } catch (IOException ignored) {        // no room: it is fetched again next time
         } finally {
             if (part != null) //noinspection ResultOfMethodCallIgnored
                 part.delete();

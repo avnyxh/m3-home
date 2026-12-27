@@ -115,7 +115,7 @@ final class LocalAdb implements Closeable {
 
     @Override
     public void close() {
-        try { socket.close(); } catch (IOException ignored) { }
+        try { socket.close(); } catch (IOException ignored) { /* closed either way */ }
     }
 
     private void send(int cmd, int arg0, int arg1, byte[] data) throws IOException {

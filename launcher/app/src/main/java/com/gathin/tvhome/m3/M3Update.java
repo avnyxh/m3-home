@@ -1,10 +1,12 @@
 package com.gathin.tvhome.m3;
 
+import android.annotation.SuppressLint;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
@@ -27,6 +29,8 @@ import java.nio.file.Files;
 import java.security.DigestInputStream;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
+import java.util.Locale;
+import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
@@ -77,7 +81,7 @@ final class M3Update {
         return auto(c) && newer(seen, installed(c)) ? seen : null;
     }
 
-    private static android.content.SharedPreferences prefs(Context c) {
+    private static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences(M3Data.PREFS, Context.MODE_PRIVATE);
     }
 
@@ -161,7 +165,7 @@ final class M3Update {
                 }
             }
             StringBuilder hex = new StringBuilder();
-            for (byte b : sha.digest()) hex.append(String.format(java.util.Locale.ROOT, "%02x", b));
+            for (byte b : sha.digest()) hex.append(String.format(Locale.ROOT, "%02x", b));
             if (!hex.toString().equalsIgnoreCase(release.sha256))
                 throw new Failed("The download didn't match the one on GitHub, so it wasn't installed. Try again.");
             PackageManager pm = c.getPackageManager();
@@ -193,7 +197,7 @@ final class M3Update {
     static BroadcastReceiver install(Context c, File apk, Consumer<String> said) throws IOException {
         Context app = c.getApplicationContext();
         // New each time: before Android 13 any app could send this receiver a made-up answer, if it knew the name.
-        String action = app.getPackageName() + ".UPDATE_STATUS." + java.util.UUID.randomUUID();
+        String action = app.getPackageName() + ".UPDATE_STATUS." + UUID.randomUUID();
         BroadcastReceiver receiver = new BroadcastReceiver() {
             @Override
             @SuppressWarnings("deprecation")
@@ -238,7 +242,7 @@ final class M3Update {
             return receiver;
         } catch (IOException | RuntimeException e) {
             app.unregisterReceiver(receiver);
-            if (id != -1) try { installer.abandonSession(id); } catch (RuntimeException ignored) { }
+            if (id != -1) try { installer.abandonSession(id); } catch (RuntimeException ignored) { /* already gone */ }
             throw e;
         } finally {
             apk.delete();
@@ -246,7 +250,7 @@ final class M3Update {
     }
 
     /** Before Android 13 a receiver can't be marked private: the action's name is secret instead (see install()). */
-    @android.annotation.SuppressLint("UnspecifiedRegisterReceiverFlag")
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
     private static void registerOld(Context app, BroadcastReceiver receiver, IntentFilter filter) {
         app.registerReceiver(receiver, filter);
     }

@@ -3,19 +3,32 @@ package com.gathin.tvhome.m3;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.net.Uri;
 import android.net.http.HttpResponseCache;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.Layout;
+import android.text.StaticLayout;
+import android.text.TextPaint;
+import android.text.TextUtils;
+import android.util.Log;
 import android.util.LruCache;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * A small poster loader with no library: three low-priority threads, a 16 MB memory cache that is emptied
@@ -36,7 +49,8 @@ public final class M3Images {
         if (HttpResponseCache.getInstalled() == null) {
             try {
                 HttpResponseCache.install(new File(app.getCacheDir(), "http"), 40L * 1024 * 1024);
-            } catch (Exception ignored) {
+            } catch (IOException e) {                 // no room for a cache: pictures are fetched again instead
+                Log.w(M3Data.TAG, "picture cache: " + e.getClass().getSimpleName());
             }
         }
     }
@@ -82,7 +96,7 @@ public final class M3Images {
         M3Work.run(M3Work.IMAGES, () -> {
             try {
                 bytes(url);
-            } catch (Throwable ignored) {
+            } catch (IOException | RuntimeException | OutOfMemoryError ignored) {   // it is fetched when it is shown
             }
         });
     }
@@ -156,24 +170,24 @@ public final class M3Images {
     /** Fills w x h with the colour that suits the logo and draws it fitted into fw x fh of the space, centred. */
     static Bitmap logoTile(Bitmap logo, int w, int h, float fw, float fh) {
         Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        android.graphics.Canvas c = new android.graphics.Canvas(out);
+        Canvas c = new Canvas(out);
         c.drawColor(logoLight(logo) ? 0xFF24262B : M3Style.SOFT_WHITE);
         drawFitted(c, logo, w / 2f, h / 2f, w * fw, h * fh);
         return out;
     }
 
-    static void drawFitted(android.graphics.Canvas c, Bitmap logo, float cx, float cy, float bw, float bh) {
+    static void drawFitted(Canvas c, Bitmap logo, float cx, float cy, float bw, float bh) {
         float s = Math.min(bw / logo.getWidth(), bh / logo.getHeight());
         float lw = logo.getWidth() * s, lh = logo.getHeight() * s;
-        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG | android.graphics.Paint.FILTER_BITMAP_FLAG);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         p.setColorFilter(M3Style.SOFT);
-        c.drawBitmap(logo, null, new android.graphics.RectF(cx - lw / 2, cy - lh / 2, cx + lw / 2, cy + lh / 2), p);
+        c.drawBitmap(logo, null, new RectF(cx - lw / 2, cy - lh / 2, cx + lw / 2, cy + lh / 2), p);
     }
 
     static boolean logoLight(Bitmap b) { return luminance(b) > 150; }
 
     /** Logos that turned out missing or unreadable on a dark card: not asked for again until the launcher restarts. */
-    private static final java.util.Set<String> NO_LOGO = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private static final Set<String> NO_LOGO = ConcurrentHashMap.newKeySet();
 
     /**
      * A title's logo for the hero, its empty margins trimmed so it lines up with the text. Null when there is
@@ -193,7 +207,7 @@ public final class M3Images {
                     b = trimmed(decode(url, w, h, Bitmap.Config.ARGB_8888));
                     if (b == null || logoDark(b)) { NO_LOGO.add(url); b = null; }
                 }
-            } catch (Throwable t) {
+            } catch (IOException | RuntimeException | OutOfMemoryError e) {
                 b = null;                             // no network just now: worth another try later
             }
             if (b != null) MEM.put(key, b);
@@ -242,15 +256,15 @@ public final class M3Images {
 
     private static Bitmap nameTile(String name, int w, int h) {
         Bitmap out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        android.graphics.Canvas c = new android.graphics.Canvas(out);
+        Canvas c = new Canvas(out);
         c.drawColor(0xFF24262B);
-        android.text.TextPaint t = new android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        TextPaint t = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         t.setTypeface(M3Style.flex(760, 112));
         t.setTextSize(h * .15f);
         t.setColor(M3Style.SOFT_WHITE);
-        android.text.StaticLayout l = android.text.StaticLayout.Builder.obtain(name, 0, name.length(), t, Math.round(w * .8f))
-                .setAlignment(android.text.Layout.Alignment.ALIGN_CENTER).setMaxLines(2)
-                .setEllipsize(android.text.TextUtils.TruncateAt.END).build();
+        StaticLayout l = StaticLayout.Builder.obtain(name, 0, name.length(), t, Math.round(w * .8f))
+                .setAlignment(Layout.Alignment.ALIGN_CENTER).setMaxLines(2)
+                .setEllipsize(TextUtils.TruncateAt.END).build();
         c.translate(w * .1f, (h - l.getHeight()) / 2f);
         l.draw(c);
         return out;
@@ -270,12 +284,12 @@ public final class M3Images {
             o.inSampleSize = sample;
             o.inPreferredConfig = colours;
             return BitmapFactory.decodeByteArray(data, 0, data.length, o);
-        } catch (Throwable t) {
-            return null;
+        } catch (IOException | RuntimeException | OutOfMemoryError e) {
+            return null;                              // no picture; not logged, its link can carry a token
         }
     }
 
-    private static byte[] bytes(String url) throws Exception {
+    private static byte[] bytes(String url) throws IOException {
         if (url.startsWith("http")) {
             int[] status = new int[1];
             byte[] data = http(url, status);
@@ -289,7 +303,7 @@ public final class M3Images {
         }
     }
 
-    private static byte[] http(String url, int[] status) throws Exception {
+    private static byte[] http(String url, int[] status) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         c.setConnectTimeout(8000);
         c.setReadTimeout(12000);
@@ -305,8 +319,8 @@ public final class M3Images {
      * YouTube sometimes publishes a thumbnail size the video doesn't have (404). Every video has the standard
      * 16:9 ones: try 720p, then 320x180, then the 4:3 one every video has.
      */
-    private static byte[] youtubeFallback(String url) throws Exception {
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^https://i\\.ytimg\\.com/vi(?:_webp)?/([A-Za-z0-9_-]{6,20})/").matcher(url);
+    private static byte[] youtubeFallback(String url) throws IOException {
+        Matcher m = Pattern.compile("^https://i\\.ytimg\\.com/vi(?:_webp)?/([A-Za-z0-9_-]{6,20})/").matcher(url);
         if (!m.find()) return null;
         for (String name : new String[]{"hq720.jpg", "mqdefault.jpg", "hqdefault.jpg"}) {
             String alt = "https://i.ytimg.com/vi/" + m.group(1) + "/" + name;
@@ -317,7 +331,7 @@ public final class M3Images {
         return null;
     }
 
-    static byte[] readAll(InputStream in) throws Exception {
+    static byte[] readAll(InputStream in) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream(64 * 1024);
         byte[] buf = new byte[16 * 1024];
         int n;

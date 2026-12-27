@@ -1,5 +1,6 @@
 package com.gathin.tvhome.m3;
 
+import android.animation.ArgbEvaluator;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
@@ -77,7 +78,7 @@ final class M3Switch extends View {
 
         // Thumb: 16 dp off, 24 dp on, in a 32 dp high track.
         float r = h * (.25f + .125f * t), x = h / 2 + (w - h) * Math.max(-.04f, Math.min(1.04f, at)), y = h / 2;
-        p.setColor((int) new android.animation.ArgbEvaluator().evaluate(t, edge, fillThumb));
+        p.setColor((int) new ArgbEvaluator().evaluate(t, edge, fillThumb));
         c.drawCircle(x, y, r, p);
         if (t > .4f) {
             float k = h * .11f;

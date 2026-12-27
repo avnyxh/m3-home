@@ -1,13 +1,20 @@
 package com.gathin.tvhome.m3;
 
+import android.app.Activity;
+import android.app.ActivityOptions;
+import android.app.PendingIntent;
+import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
+import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.SystemClock;
 
@@ -52,27 +59,27 @@ final class NowPlaying {
     }
 
     /** Opens the player's own "now playing" screen, or else the app; false when neither opens. */
-    boolean open(android.app.Activity from) {
+    boolean open(Activity from) {
         if (controller == null) return false;
-        android.app.PendingIntent pi = controller.getSessionActivity();
+        PendingIntent pi = controller.getSessionActivity();
         if (pi != null) try {
             // Android 14 blocks that link unless the sender (us, in front) lends it permission to start an activity;
             // without the opt-in it was silently dropped.
-            android.os.Bundle o = null;
-            if (android.os.Build.VERSION.SDK_INT >= 34) o = android.app.ActivityOptions.makeBasic()
+            Bundle o = null;
+            if (Build.VERSION.SDK_INT >= 34) o = ActivityOptions.makeBasic()
                     .setPendingIntentBackgroundActivityStartMode(
-                            android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle();
+                            ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle();
             pi.send(from, 0, null, null, null, null, o);
             return true;
-        } catch (android.app.PendingIntent.CanceledException ignored) { }
-        android.content.pm.PackageManager pm = from.getPackageManager();
-        android.content.Intent i = pm.getLeanbackLaunchIntentForPackage(controller.getPackageName());
+        } catch (PendingIntent.CanceledException ignored) { /* an old link: the app itself, below */ }
+        PackageManager pm = from.getPackageManager();
+        Intent i = pm.getLeanbackLaunchIntentForPackage(controller.getPackageName());
         if (i == null) i = pm.getLaunchIntentForPackage(controller.getPackageName());
         if (i == null) return false;
         try {
-            from.startActivity(i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK));
+            from.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             return true;
-        } catch (android.content.ActivityNotFoundException | SecurityException e) {
+        } catch (ActivityNotFoundException | SecurityException e) {
             return false;
         }
     }
@@ -93,7 +100,7 @@ final class NowPlaying {
 
     void stop() {
         stopped = true;
-        if (msm != null) try { msm.removeOnActiveSessionsChangedListener(sessions); } catch (RuntimeException ignored) { }
+        if (msm != null) try { msm.removeOnActiveSessionsChangedListener(sessions); } catch (RuntimeException ignored) { /* already off */ }
         if (controller != null) controller.unregisterCallback(callback);
         controller = null;
         data = null;
@@ -101,7 +108,7 @@ final class NowPlaying {
 
     void refresh() {
         if (msm == null || stopped) return;
-        try { pick(msm.getActiveSessions(access)); } catch (SecurityException ignored) { }
+        try { pick(msm.getActiveSessions(access)); } catch (SecurityException ignored) { /* access was taken away: nothing to show */ }
     }
 
     /** The session to show: one that is playing, else one that is paused; never our own or a stopped one. */
@@ -160,7 +167,7 @@ final class NowPlaying {
         updated = s.getLastPositionUpdateTime();
         speed = s.getPlaybackSpeed();
         pkg = m.getPackageName();
-        appLabel = label(pkg);
+        appLabel = M3Data.appLabel(context, pkg);
         listener.onNowPlaying(this);
     }
 
@@ -176,15 +183,6 @@ final class NowPlaying {
     }
 
     boolean active() { return title != null; }
-
-    private String label(String p) {
-        try {
-            PackageManager pm = context.getPackageManager();
-            return String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(p, 0)));
-        } catch (Exception e) {
-            return p;
-        }
-    }
 
     private static String first(MediaMetadata md, String... keys) {
         for (String k : keys) {
