@@ -33,6 +33,8 @@ movie or show and it opens there, with the sources you've set up yourself.
 - **Quick settings** open from the gear on Home and the remote's Settings button, over any app: volume, what's playing,
   captions, a sleep timer, the screensaver, standby, and the TV's own network, Bluetooth, picture and sound pages. You
   choose the buttons and their order, or turn the panel off.
+- **Remote buttons** can be set up on the TV itself: press a button, then pick the app or action it opens. Holding it can do
+  something else. For remotes whose buttons stopped working, or open an app you don't use.
 - **Weather** can show next to the clock, for a town you pick. It is off until you turn it on.
 - **Colours follow the artwork**, or stay on one you choose. A full-screen backdrop or a card, a pure black
   background, five fonts, title logos and the rows on For you are all in Launcher settings.

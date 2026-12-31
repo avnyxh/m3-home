@@ -23,6 +23,8 @@ import android.view.ViewConfiguration;
 import android.view.accessibility.AccessibilityEvent;
 import android.widget.Toast;
 
+import com.gathin.tvhome.m3.RemoteButtons;
+
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Map;
@@ -214,6 +216,14 @@ public class HomeKeyService extends AccessibilityService {
         service.setServiceInfo(info);
     }
 
+    /** M3 fork: the volume switch in Launcher settings changed; both helpers take it without a new connection. */
+    public static void reloadFilter() {
+        HomeKeyService home = running;
+        if (home != null && home.unlockReceiver == null)
+            home.gamepads = GamepadPassthrough.restart(home.gamepads, home, Config.load(home));
+        InputKeyService.reloadFilter();
+    }
+
     /** stock_home_redirect: the launcher Home is taken from, and its home screens. */
     private void readStockHome(Config config) {
         stockHome.clear();
@@ -314,6 +324,11 @@ public class HomeKeyService extends AccessibilityService {
             powerOnUntil = 0;
         }
         if (consumeVolumeKeys && VolumeKeys.handle(this, event)) return true;
+        // M3 fork: Launcher settings' Remote buttons, before anything a build or a theme maps.
+        if (RemoteButtons.take(event)) return true;
+        // unlockReceiver: before the first unlock after a start, the choices can't be read yet.
+        RemoteButtons.Button own = unlockReceiver != null ? null : RemoteButtons.find(this, event);
+        if (own != null) return RemoteKeys.handle(this, event, own.tap, own.hold);
         // A scancode entry is more specific than any keycode, so it goes first.
         if (RemoteKeys.handle(this, event, inFront(appScancodes, frontAppScancodes, event.getScanCode()),
                 holdAppScancodes.get(event.getScanCode()))) return true;

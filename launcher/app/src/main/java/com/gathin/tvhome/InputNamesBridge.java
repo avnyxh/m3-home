@@ -55,6 +55,16 @@ public final class InputNamesBridge {
         return HomeKeyService.running != null ? HomeKeyService.running : InputKeyService.running;
     }
 
+    /** Whether both of the remote's helpers are on; some TVs pass keys on only then. */
+    public static boolean bothHelpers() {
+        return HomeKeyService.running != null && InputKeyService.running != null;
+    }
+
+    /** Whether the helpers let go of the keys for a moment after a volume press, so that holding it works. */
+    public static boolean volumePauses(android.content.Context context) {
+        return Config.load(context).volumePausesFilter;
+    }
+
     /** Whether "sleep" can work now: Android gives it to a running accessibility helper only, from Android 9. */
     public static boolean canSleep() {
         return android.os.Build.VERSION.SDK_INT >= 28 && (HomeKeyService.running != null || InputKeyService.running != null);

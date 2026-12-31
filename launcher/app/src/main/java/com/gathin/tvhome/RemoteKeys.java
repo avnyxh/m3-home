@@ -464,6 +464,7 @@ final class RemoteKeys {
      *  "package/.Activity" target opens that activity. */
     static void launch(Context ctx, String pkg) {
         if (pkg == null || runAction(ctx, pkg)) return;
+        if (com.gathin.tvhome.m3.RemoteButtons.open(ctx, pkg)) return;   // M3 fork
         if (INPUTS.equals(pkg)) {
             // This launcher's own Inputs menu, as InputsRequestActivity opens it: addressed to Home directly, so a
             // vendor input picker that also answers VIEW_INPUTS never turns it into a chooser.

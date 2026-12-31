@@ -5,6 +5,8 @@ import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.view.KeyEvent;
 import android.view.accessibility.AccessibilityEvent;
+import com.gathin.tvhome.m3.RemoteButtons;
+
 import java.util.Collections;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
@@ -61,6 +63,12 @@ public class InputKeyService extends AccessibilityService {
         if (gamepads == null) gamepads = GamepadPassthrough.start(this, config);
     }
 
+    /** See HomeKeyService.reloadFilter(). */
+    static void reloadFilter() {
+        InputKeyService input = running;
+        if (input != null) input.gamepads = GamepadPassthrough.restart(input.gamepads, input, Config.load(input));
+    }
+
     private boolean isInputKey(int keyCode) {
         if (keyCode == KeyEvent.KEYCODE_TV || keyCode == KeyEvent.KEYCODE_TV_INPUT) return true;
         for (int code : inputKeycodes) if (keyCode == code) return true;
@@ -75,6 +83,10 @@ public class InputKeyService extends AccessibilityService {
     @Override
     protected boolean onKeyEvent(KeyEvent event) {
         if (consumeVolumeKeys && VolumeKeys.handle(this, event)) return true;
+        // M3 fork: Launcher settings' Remote buttons, before anything a build or a theme maps.
+        if (RemoteButtons.take(event)) return true;
+        RemoteButtons.Button own = RemoteButtons.find(this, event);
+        if (own != null) return RemoteKeys.handle(this, event, own.tap, own.hold);
         // A scancode entry is more specific than any keycode, so it goes first.
         if (RemoteKeys.handle(this, event, RemoteKeys.tap(appScancodes.get(event.getScanCode()),
                 frontAppScancodes.get(event.getScanCode())),

@@ -746,6 +746,9 @@ final class Config {
         // M3 Home's setup wizard (Home option A) picks the stock launcher to redirect on this TV, at run time.
         String wizardStock = ctx.getSharedPreferences("m3", Context.MODE_PRIVATE).getString("stock_home_redirect", "");
         if (!wizardStock.isEmpty()) stockHomeRedirect = wizardStock;
+        // Launcher settings > Remote buttons has a switch for this one, for people without a computer.
+        volumePausesFilter = ctx.getSharedPreferences("m3", Context.MODE_PRIVATE)
+                .getBoolean(com.gathin.tvhome.m3.RemoteButtons.VOLUME, volumePausesFilter);
         return new Config(dock, fillDock, hidden, libraryApps, libraryExcludedApps, liveTv, liveTvAction, liveTvInputId, packageMap(launchActions), packageMap(appLabels),
                 packageMap(appBanners), panelService, panelAction, panelExtra, coocaaSources, inputAction, inputSources, inputUriScheme, Math.max(1, columns),
                 Math.max(0, rowsBelow), animations, advancedEffects, shamsi, greetingName, moduleCards, reducedMotion, bootToLiveTv,

@@ -14,6 +14,7 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -22,6 +23,8 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import com.gathin.tvhome.HomeKeyService;
+import com.gathin.tvhome.InputNamesBridge;
 import com.gathin.tvhome.R;
 
 import java.io.File;
@@ -30,6 +33,7 @@ import java.net.ConnectException;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -42,7 +46,8 @@ import java.util.function.IntConsumer;
  */
 public class M3Settings extends Activity {
 
-    private static final int MAIN = 0, LIVE_APPS = 1, XPERIENCE = 2, TOP_LEFT = 3, ASSISTANT = 4, UPDATE = 5, HOME_APPS = 6, WEATHER = 7, PANEL = 8;
+    private static final int MAIN = 0, LIVE_APPS = 1, XPERIENCE = 2, TOP_LEFT = 3, ASSISTANT = 4, UPDATE = 5, HOME_APPS = 6, WEATHER = 7, PANEL = 8,
+            BUTTONS = 9, LEARN = 10, BUTTON = 11, TARGET = 12;
     /** Opens at the top left button's choices (holding OK on it). */
     static final String EXTRA_TOP_LEFT = "top_left";
     /** Opens at the apps in For you's row; Back then returns to Home. */
@@ -57,6 +62,10 @@ public class M3Settings extends Activity {
     /** The main page's focused row, to return to from a sub-page. */
     private int mainFocus;
     private boolean busy;
+    /** Remote buttons: the button being set up, and whether its hold is what is being picked. */
+    private RemoteButtons.Button button;
+    private boolean pickingHold;
+    private M3Remote remote;
     /** Hears from Android's installer about an update. */
     private BroadcastReceiver installing;
     private M3Rows rows;
@@ -75,6 +84,20 @@ public class M3Settings extends Activity {
     protected void onResume() {
         super.onResume();
         if (page == MAIN && list != null) showMain(focusedIndex());   // back from setup: values may have changed
+        if (page == BUTTONS) {                        // back from Accessibility: the helper takes a moment to start
+            showButtons(null, null);
+            main.postDelayed(() -> {
+                if (page == BUTTONS && !isDestroyed() && focusedIndex() <= 1) showButtons(null, null);
+            }, 1200);
+        }
+        if (page == LEARN) showButtons("If that button opened something, the TV answers it before any app can see it, so "
+                + "it can't be changed here.", null);
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        stopLearning();
     }
 
     @Override
@@ -88,7 +111,11 @@ public class M3Settings extends Activity {
     public void onBackPressed() {
         if (busy) return;
         if (page == HOME_APPS && getIntent().getBooleanExtra(EXTRA_HOME_APPS, false)) { finish(); return; }
-        if (page != MAIN) showMain(mainFocus); else super.onBackPressed();
+        if (page == LEARN || page == BUTTON) showButtons(null, button);
+        else if (page == TARGET && RemoteButtons.find(RemoteButtons.all(this), button.key, button.scan) != null) showButton();
+        else if (page == TARGET) showButtons(null, null);         // a new button nothing was picked for
+        else if (page != MAIN) showMain(mainFocus);
+        else super.onBackPressed();
     }
 
     // ------------------------------------------------------------------ layout
@@ -139,6 +166,13 @@ public class M3Settings extends Activity {
         vp.bottomMargin = u(40);
         root.addView(version, vp);
 
+        remote = new M3Remote(this);
+        remote.setVisibility(View.GONE);
+        FrameLayout.LayoutParams mp = new FrameLayout.LayoutParams(u(M3Remote.W), u(M3Remote.H), Gravity.BOTTOM | Gravity.START);
+        mp.leftMargin = u(58);
+        mp.bottomMargin = u(60);
+        root.addView(remote, mp);
+
         rows = new M3Rows(this);
         scroll = rows.scroll;
         list = rows.list;
@@ -153,6 +187,14 @@ public class M3Settings extends Activity {
         help.setText(h);
         help.setTag(h);
         status.setText(null);
+        boolean buttons = p == BUTTONS || p == LEARN || p == BUTTON || p == TARGET;
+        remote.setVisibility(buttons ? View.VISIBLE : View.GONE);
+        remote.setWaiting(p == LEARN);
+        if (buttons) {
+            List<RemoteButtons.Button> all = RemoteButtons.all(this);
+            remote.setCount(all.size());
+            remote.light(button == null || p == BUTTONS ? -1 : placeOf(all, button));
+        }
         rows.clear();
     }
 
@@ -168,7 +210,10 @@ public class M3Settings extends Activity {
     }
 
     private LinearLayout row(int icon, String name, String value, M3Switch sw, String rowHelp, Runnable onOk, IntConsumer onSide) {
-        return rows.row(icon, null, name, value, sw, () -> help.setText(rowHelp != null ? rowHelp : (String) help.getTag()),
+        return rows.row(icon, null, name, value, sw, () -> {
+                    help.setText(rowHelp != null ? rowHelp : (String) help.getTag());
+                    if (page == BUTTONS) remote.light(-1);
+                },
                 () -> { if (!busy && onOk != null) onOk.run(); }, onSide);
     }
 
@@ -289,6 +334,10 @@ public class M3Settings extends Activity {
         for (String id : PanelButtons.hidden(this)) if (panel.contains(id)) shown--;
         row(R.drawable.m3_ic_quick, "Quick settings buttons", shown + " of " + panel.size(), "Pick the buttons in quick settings and "
                 + "put them in order.", () -> { mainFocus = focusedIndex(); showPanel(null); }, null);
+        int mine = RemoteButtons.all(this).size();
+        row(R.drawable.m3_ic_tune, "Remote buttons", mine == 0 ? null : mine == 1 ? "1 button" : mine + " buttons", "Make a "
+                + "button on the remote open an app, or do something else. For buttons that stopped working with M3 Home, "
+                + "or that open an app you don't use.", () -> { mainFocus = focusedIndex(); showButtons(null, null); }, null);
 
         toggle(R.drawable.m3_ic_sleep, "Dim screen slider", "A slider in quick settings that darkens the whole screen, for "
                 + "watching at night. It can't go brighter than the TV's own setting. Home, or turning the TV off, brings the "
@@ -430,14 +479,19 @@ public class M3Settings extends Activity {
                 + "Sleep shows when M3 Home's button helper is on in Accessibility.", pick);
         topLeftRow(M3Data.TL_NONE, R.drawable.m3_ic_stop, "Hidden", "No button: the tabs move to the left.", pick);
         section("Open an app");
+        for (String p : tvApps()) topLeftRow(M3Data.TL_APP + p, 0, M3Data.appLabel(this, p), null, pick);
+        focusRow(0);
+    }
+
+    /** The TV's apps by name, without this one. */
+    private List<String> tvApps() {
         Set<String> apps = new LinkedHashSet<>();
         for (ResolveInfo ri : getPackageManager().queryIntentActivities(new Intent(Intent.ACTION_MAIN)
                 .addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER), 0))
             if (!ri.activityInfo.packageName.equals(getPackageName())) apps.add(ri.activityInfo.packageName);
         List<String> sorted = new ArrayList<>(apps);
         sorted.sort((a, b) -> M3Data.appLabel(this, a).compareToIgnoreCase(M3Data.appLabel(this, b)));
-        for (String p : sorted) topLeftRow(M3Data.TL_APP + p, 0, M3Data.appLabel(this, p), null, pick);
-        focusRow(0);
+        return sorted;
     }
 
     private void topLeftRow(String what, int icon, String name, String rowHelp, String pick) {
@@ -484,6 +538,194 @@ public class M3Settings extends Activity {
             status.setText("Buttons reset.");
         }, null);
         focusRow(at);
+    }
+
+    // ------------------------------------------------------------------ Remote buttons
+
+    /** What a button can do besides opening an app: target, name, help. */
+    private static final String[][] ACTIONS = {
+            {"settings", "Quick settings", "Volume, what's playing and the buttons you picked, over any app."},
+            {"inputs", "Inputs", "The TV's HDMI inputs."},
+            {"home", "Home", null},
+            {"mute", "Mute", null},
+            {RemoteButtons.TIMER, "Sleep timer", "Each press picks the next time: 15, 30, 60, 90 or 120 minutes, then off."},
+            {"screensaver", "Screensaver", null},
+            {"sleep", "Turn off", "Puts the TV in standby."},
+            {"ignore", "Nothing", "For a button that gets pressed by accident."}};
+
+    private static int actionIcon(String target) {
+        switch (target) {
+            case "settings": return R.drawable.m3_ic_settings;
+            case "inputs": return R.drawable.m3_ic_input;
+            case "home": return R.drawable.m3_ic_tv;
+            case "mute": return R.drawable.m3_ic_volume_off;
+            case RemoteButtons.TIMER: return R.drawable.m3_ic_timer;
+            case "screensaver": return R.drawable.m3_ic_picture;
+            case "sleep": return R.drawable.m3_ic_power;
+            default: return R.drawable.m3_ic_stop;
+        }
+    }
+
+    private static boolean isAction(String target) { return !target.contains("."); }   // a package always has a dot
+
+    private String targetName(String target) {
+        for (String[] a : ACTIONS) if (a[0].equals(target)) return a[1];
+        return M3Data.launchIntent(this, target) == null ? "App not installed" : M3Data.appLabel(this, target);
+    }
+
+    /** focus: the button to focus, or null for the first row. */
+    private void showButtons(String message, RemoteButtons.Button focus) {
+        stopLearning();
+        button = null;
+        clear(BUTTONS, "Remote\nbuttons", "Choose what the buttons on your remote do, in Home and in every app.\n\nThe arrows, OK, "
+                + "Back, Home, volume, power and numbers always keep their own work.");
+        status.setText(message);
+        boolean on = InputNamesBridge.helper() != null;
+        int at = 1;                                   // after the heading
+        section(on ? "Buttons" : "First");
+        if (!on) row(R.drawable.m3_ic_open, "Turn on the button helper", "Off", "Opens Accessibility. Turn on “M3 Home "
+                + "button” there, then press Back until you are here again.\n\nIf the switch is greyed out: Settings › Apps › "
+                + "M3 Home › Allow restricted settings, on TVs that have it.", this::openAccessibility, null);
+        else row(R.drawable.m3_ic_add, "Add a button", null, null, this::showLearn, null);
+        List<RemoteButtons.Button> all = RemoteButtons.all(this);
+        for (RemoteButtons.Button b : all) {
+            if (focus != null && focus.is(b.key, b.scan)) at = list.getChildCount();
+            boolean action = isAction(b.tap);
+            rows.row(action ? actionIcon(b.tap) : 0, action ? null : M3Data.appIcon(this, b.tap), RemoteButtons.name(b.key, b.scan),
+                    targetName(b.tap), null, () -> {
+                        help.setText((String) help.getTag());
+                        remote.light(placeOf(all, b));
+                    },
+                    () -> { button = b; showButton(); }, null);
+        }
+        if (on) {
+            section("Volume");
+            boolean[] pauses = {InputNamesBridge.volumePauses(this)};
+            M3Switch sw = new M3Switch(this, pauses[0]);
+            row(R.drawable.m3_ic_volume, "Fix holding volume", null, sw, "Turn this on if holding a volume button only moves it "
+                    + "one step. After a volume press, the buttons you set up here then wait 4 seconds before they work again.",
+                    () -> {
+                pauses[0] = !pauses[0];
+                M3Data.setOpt(this, RemoteButtons.VOLUME, pauses[0]);
+                sw.set(pauses[0]);
+                HomeKeyService.reloadFilter();
+            }, null);
+        }
+        if (!all.isEmpty()) {
+            section("Reset");
+            row(R.drawable.m3_ic_delete, "Reset all buttons", null, "Every button goes back to what it did before you set it up "
+                    + "here.", () -> {
+                RemoteButtons.reset(this);
+                HomeKeyService.reloadFilter();
+                showButtons("Buttons reset.", null);
+            }, null);
+        }
+        focusRow(at);
+    }
+
+    /** The button's place in the list; a new one comes after the rest. */
+    private static int placeOf(List<RemoteButtons.Button> all, RemoteButtons.Button b) {
+        for (int i = 0; i < all.size(); i++) if (all.get(i).is(b.key, b.scan)) return i;
+        return all.size();
+    }
+
+    private void openAccessibility() {
+        try {
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        } catch (RuntimeException e) {
+            status.setText("This TV has no Accessibility page to open. Look in Settings › Device Preferences.");
+        }
+    }
+
+    private final Runnable nothingHeard = () -> status.setText("Nothing arrived. Some buttons go straight to the TV, and no app can "
+            + "see them." + (InputNamesBridge.bothHelpers() ? "" : " On some TVs it helps to turn on “Home” in Accessibility too, "
+            + "next to “M3 Home button”."));
+
+    private void stopLearning() {
+        RemoteButtons.learn(null);
+        main.removeCallbacks(nothingHeard);
+    }
+
+    private void showLearn() {
+        clear(LEARN, "Press the\nbutton", "Press the button on your remote that you want to set up. It won't open anything "
+                + "this time.");
+        status.setText("Waiting for a button…");
+        section("Remote");
+        row(R.drawable.m3_ic_stop, "Cancel", null, null, () -> showButtons(null, null), null);
+        focusRow(0);
+        main.postDelayed(nothingHeard, 8000);
+        RemoteButtons.learn((key, scan) -> {
+            stopLearning();
+            RemoteButtons.Button had = RemoteButtons.find(RemoteButtons.all(this), key, scan);
+            button = had != null ? had : new RemoteButtons.Button(key, scan, "", null);
+            if (had != null) showButton(); else showTargets(false);
+        });
+    }
+
+    /** Keys that get here while waiting are ones the helper left alone, or didn't get. */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent e) {
+        int k = e.getKeyCode();
+        if (page != LEARN || k == KeyEvent.KEYCODE_BACK || k == KeyEvent.KEYCODE_DPAD_CENTER || k == KeyEvent.KEYCODE_ENTER)
+            return super.dispatchKeyEvent(e);
+        if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) {
+            main.removeCallbacks(nothingHeard);
+            status.setText(RemoteButtons.fixed(k) ? "That button always keeps its own work. Try another one."
+                    : "M3 Home's button helper missed that press. Wait a few seconds, then press it again.");
+        }
+        // Volume still works; anything else would only move around here.
+        return !(k == KeyEvent.KEYCODE_VOLUME_UP || k == KeyEvent.KEYCODE_VOLUME_DOWN || k == KeyEvent.KEYCODE_VOLUME_MUTE)
+                || super.dispatchKeyEvent(e);
+    }
+
+    /** The one button in this.button: what pressing and holding do. */
+    private void showButton() {
+        RemoteButtons.Button b = button;
+        clear(BUTTON, RemoteButtons.name(b.key, b.scan), "Holding means keeping the button down for half a second.");
+        section("What it does");
+        targetRow("Press", b.tap, false);
+        targetRow("Hold", b.hold, true);
+        section("Remove");
+        row(R.drawable.m3_ic_delete, "Remove", null, "The button goes back to what it did before.", () -> {
+            RemoteButtons.remove(this, b.key, b.scan);
+            showButtons(null, null);
+        }, null);
+        focusRow(0);
+    }
+
+    private void targetRow(String name, String target, boolean hold) {
+        row(target == null ? R.drawable.m3_ic_play : isAction(target) ? actionIcon(target) : R.drawable.m3_ic_apps, name,
+                target == null ? "Same as press" : targetName(target), null, () -> showTargets(hold), null);
+    }
+
+    /** Picks what pressing, or holding, this.button does. */
+    private void showTargets(boolean hold) {
+        pickingHold = hold;
+        clear(TARGET, hold ? "Hold" : "Press", "Pick what " + (hold ? "holding " : "pressing ")
+                + RemoteButtons.name(button.key, button.scan) + " does.");
+        String now = hold ? button.hold : button.tap;
+        section("Actions");
+        if (hold) pickRow(null, R.drawable.m3_ic_play, "Same as press", null, now);
+        for (String[] a : ACTIONS) {
+            if (a[0].equals("inputs") && !M3Data.hasInputs(this)) continue;
+            if (a[0].equals("sleep") && !InputNamesBridge.canSleep()) continue;
+            if (a[0].equals(RemoteButtons.TIMER) && !InputNamesBridge.canSleep()) continue;
+            pickRow(a[0], actionIcon(a[0]), a[1], a[2], now);
+        }
+        section("Open an app");
+        for (String p : tvApps()) pickRow(p, 0, M3Data.appLabel(this, p), null, now);
+        focusRow(0);
+    }
+
+    private void pickRow(String target, int icon, String name, String rowHelp, String now) {
+        rows.row(icon, icon == 0 ? M3Data.appIcon(this, target) : null, name, Objects.equals(target, now) ? "✓" : null, null,
+                () -> help.setText(rowHelp != null ? rowHelp : (String) help.getTag()), () -> {
+            button = new RemoteButtons.Button(button.key, button.scan, pickingHold ? button.tap : target,
+                    pickingHold ? target : button.hold);
+            RemoteButtons.put(this, button);
+            showButton();
+            status.setText("Saved. Try it on the remote.");
+        }, null);
     }
 
     // ------------------------------------------------------------------ Google Assistant

@@ -54,6 +54,15 @@ final class GamepadPassthrough extends BroadcastReceiver implements InputManager
         return g;
     }
 
+    /** M3 fork: takes a changed config. A pause cut short here must not leave the helper without its keys. */
+    static GamepadPassthrough restart(GamepadPassthrough old, AccessibilityService service, Config config) {
+        if (old != null) {
+            old.stop();
+            if (config.keyFilter) old.set(true);
+        }
+        return start(service, config);
+    }
+
     void stop() {
         input.unregisterInputDeviceListener(this);
         if (config.volumePausesFilter) service.unregisterReceiver(this);
