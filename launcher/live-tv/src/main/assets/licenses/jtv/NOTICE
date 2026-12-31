@@ -1,0 +1,17 @@
+JTV — Live TV client for Android TV
+Copyright 2026 Ayush (F-e-n-y-x) and JTV contributors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+JTV is an unofficial client and is not affiliated with, endorsed by, or sponsored by Jio Platforms Ltd
+or Reliance. "JioTV" and related marks belong to their respective owners.
+
+Material 3 redesign: modified theme, typography, shapes, navigation and UI components
+for Avneesh's local edition. Original JTV channel, account and playback implementation retained.
+
+This product bundles the Anek Latin and Anek Devanagari typefaces (subsets, merged per weight),
+Copyright 2021 The Anek Project Authors (https://github.com/EkType/Anek), licensed under the
+SIL Open Font License 1.1. See third_party/fonts/.
+
+Embedded in M3 Home: Android library conversion, internal activity entry routes, isolated
+settings/cache, activity-scoped LAN discovery, and removal of standalone startup/update hooks.
+Source: F-e-n-y-x/JioTV-AndroidTV- at 98c7e83a519ad52248adeb2e2c1613d05a687795.

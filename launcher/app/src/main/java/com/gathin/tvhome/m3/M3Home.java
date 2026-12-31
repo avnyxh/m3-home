@@ -1323,6 +1323,7 @@ public class M3Home extends Activity {
                 break;
             }
             case 3: {
+                add(gen, "Your channels", M3Data.FEATURE, () -> M3LiveEntry.items(this));
                 // What's on now in a Live TV app (Sparkle reports programme, channel and description), then the
                 // channels and games the Live TV apps publish (M3Live). Selecting one tunes it.
                 addMany(gen, M3Live.TITLES[M3Live.RECENT], M3Data.LAND, () -> {
@@ -1372,7 +1373,7 @@ public class M3Home extends Activity {
             setHeroText(t == 0 ? "Welcome home" : TABS[t], "XPERIENCE NOT CONNECTED",
                     "Connect your Xperience add-on to see suggestions here.", null);
         } else if (t == 3 && M3Data.liveApps(this).isEmpty()) {
-            setHeroText("Live TV", "LIVE TV", "No Live TV app is set up. Run setup again from Settings to pick one.", null);
+            setHeroText("Your channels", "LIVE TV", "Browse channels, search or open the guide. Sign in to JioTV or add your own playlist inside Live TV.", null);
         } else {
             setHeroText(TABS[t], t == 3 ? "LIVE TV" : t == APPS_TAB ? "ALL APPS" : "LOADING",
                     t == APPS_TAB ? "Everything installed on this TV, your sources first." : null, null);

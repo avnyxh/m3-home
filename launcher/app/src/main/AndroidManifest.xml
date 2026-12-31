@@ -108,6 +108,7 @@
          name contains a colon: Xiaomi MFTP0 (Android 9) PowerManagerService's STR handler skips
          processes with a colon in canBeKilledBySTR, so the launcher survives standby (#1434). -->
     <application
+        android:usesCleartextTraffic="true"
         android:label="${launcherLabel}"
         android:icon="@mipmap/ic_launcher"
         android:banner="@drawable/banner"
