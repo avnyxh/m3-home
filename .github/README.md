@@ -150,7 +150,7 @@ The APK is `app/build/outputs/apk/general/app-general.apk`.
 | Build | For |
 |---|---|
 | `assembleGeneral` | Any TV. Starts with the setup wizard. This is the one in Releases. |
-| `assembleRelease` | One particular TV, set up over ADB. It has no first-run wizard and carries button codes for a TCL remote in `config.xml`. |
+| `assembleRelease` | One particular TV, set up over ADB. It has no first-run wizard. Its remote's buttons can be set in `config.xml`, or in Launcher settings as usual. |
 
 The M3 Home code is in `launcher/app/src/main/java/com/gathin/tvhome/m3/`. To install over
 ADB, use `launcher/build-and-install.sh` (`build-and-install.ps1` on Windows): it installs M3 Home and makes it the Home

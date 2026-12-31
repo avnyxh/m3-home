@@ -271,13 +271,6 @@
          where the firmware hands KEYCODE_GUIDE (172) to the stock launcher and no app ever receives it. Leave empty
          to omit. -->
     <string-array name="app_keys" translatable="false">
-        <!-- TCL Smart TV Pro (G08, Google TV 14): every app button is scanCode 240, told apart by keycode. -->
-        <item>4062:com.netflix.ninja</item>
-        <item>4099:com.amazon.amazonvideo.livingroom</item>
-        <item>190:com.google.android.youtube.tv</item>
-        <item>83:settings</item>
-        <item>4001:ar.tvplayer.tv</item>
-        <item>313:com.nuvio.livetv</item>
     </string-array>
 
     <!-- Package of the stock launcher, for TVs whose firmware turns it back on after it was disabled. XGIMI's

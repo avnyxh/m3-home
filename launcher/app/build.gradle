@@ -38,8 +38,8 @@ android {
             // Sideloaded over ADB, never published: sign with the debug key so it installs over a debug build.
             signingConfig signingConfigs.debug
         }
-        // M3 Home's general edition: the release build with a first-run setup wizard and no TV-specific remote
-        // mappings (src/general). ./gradlew assembleGeneral -> app/build/outputs/apk/general/app-general.apk
+        // M3 Home's general edition: the release build with a first-run setup wizard
+        // (src/general). ./gradlew assembleGeneral -> app/build/outputs/apk/general/app-general.apk
         general {
             initWith release
             matchingFallbacks = ['release']

@@ -3,6 +3,4 @@
      first-run wizard instead of an install script. Only what differs from src/main/res/values/config.xml is here. -->
 <resources>
     <bool name="m3_setup_wizard">true</bool>
-    <!-- Remote button mappings belong to one TV model; the general edition maps none. -->
-    <string-array name="app_keys" translatable="false" />
 </resources>
