@@ -545,6 +545,8 @@ public class M3Settings extends Activity {
     /** What a button can do besides opening an app: target, name, help. */
     private static final String[][] ACTIONS = {
             {"settings", "Quick settings", "Volume, what's playing and the buttons you picked, over any app."},
+            {RemoteButtons.APPS, "App switcher", "The apps you used last, over any app. OK goes back to the one before. "
+                    + "The list starts when you pick this, and again when the TV restarts."},
             {"inputs", "Inputs", "The TV's HDMI inputs."},
             {"home", "Home", null},
             {"mute", "Mute", null},
@@ -556,6 +558,7 @@ public class M3Settings extends Activity {
     private static int actionIcon(String target) {
         switch (target) {
             case "settings": return R.drawable.m3_ic_settings;
+            case RemoteButtons.APPS: return R.drawable.m3_ic_switch;
             case "inputs": return R.drawable.m3_ic_input;
             case "home": return R.drawable.m3_ic_tv;
             case "mute": return R.drawable.m3_ic_volume_off;
@@ -597,6 +600,14 @@ public class M3Settings extends Activity {
                         remote.light(placeOf(all, b));
                     },
                     () -> { button = b; showButton(); }, null);
+        }
+        if (HomeKeyService.isRunning()) {
+            section("App switcher");
+            choice(R.drawable.m3_ic_switch, "Press twice to open", "Two quick presses show the apps you used last. One press "
+                    + "works as before.\n\nHome: the same button on every TV. It goes Home first. Settings button: opens over "
+                    + "what you're watching, but some TVs only pass that button on at Home.",
+                    new String[]{"Home button", "Settings button", "Off"}, RemoteButtons.twice(this),
+                    i -> RemoteButtons.setTwice(this, i));
         }
         if (on) {
             section("Volume");
@@ -708,6 +719,7 @@ public class M3Settings extends Activity {
         if (hold) pickRow(null, R.drawable.m3_ic_play, "Same as press", null, now);
         for (String[] a : ACTIONS) {
             if (a[0].equals("inputs") && !M3Data.hasInputs(this)) continue;
+            if (a[0].equals(RemoteButtons.APPS) && !HomeKeyService.isRunning()) continue;   // that helper keeps the list
             if (a[0].equals("sleep") && !InputNamesBridge.canSleep()) continue;
             if (a[0].equals(RemoteButtons.TIMER) && !InputNamesBridge.canSleep()) continue;
             pickRow(a[0], actionIcon(a[0]), a[1], a[2], now);

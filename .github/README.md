@@ -35,6 +35,8 @@ movie or show and it opens there, with the sources you've set up yourself.
   choose the buttons and their order, or turn the panel off.
 - **Remote buttons** can be set up on the TV itself: press a button, then pick the app or action it opens. Holding it can do
   something else. For remotes whose buttons stopped working, or open an app you don't use.
+- **App switcher:** press Home twice to see the apps you used last, and go back to one with OK. It can be on the
+  Settings button instead, on any button you set up, or off. It needs "M3 Home button" on in Accessibility.
 - **Weather** can show next to the clock, for a town you pick. It is off until you turn it on.
 - **Colours follow the artwork**, or stay on one you choose. A full-screen backdrop or a card, a pure black
   background, five fonts, title logos and the rows on For you are all in Launcher settings.

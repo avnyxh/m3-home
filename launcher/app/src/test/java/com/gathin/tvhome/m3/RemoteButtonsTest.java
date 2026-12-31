@@ -85,4 +85,11 @@ public class RemoteButtonsTest {
         assertEquals("Button 1562", RemoteButtons.name("1562", 1562, 418));
         assertEquals("Button 384", RemoteButtons.name("KEYCODE_UNKNOWN", 0, 384));
     }
+
+    @Test
+    public void theSwitcherIsFoundOnAPressOrAHold() {
+        List<RemoteButtons.Button> l = Collections.singletonList(new RemoteButtons.Button(313, 240, "a.b", RemoteButtons.APPS));
+        assertTrue(RemoteButtons.opens(l, RemoteButtons.APPS));
+        assertFalse(RemoteButtons.opens(Collections.singletonList(new RemoteButtons.Button(313, 240, "a.b", null)), RemoteButtons.APPS));
+    }
 }

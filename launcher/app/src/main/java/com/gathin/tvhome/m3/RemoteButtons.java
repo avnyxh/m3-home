@@ -1,9 +1,12 @@
 package com.gathin.tvhome.m3;
 
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.view.KeyEvent;
 import android.widget.Toast;
+
+import com.gathin.tvhome.HomeKeyService;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -21,6 +24,8 @@ public final class RemoteButtons {
     public static final String VOLUME = "volume_pauses_filter";
     /** The target that steps the sleep timer; the other words are RemoteKeys' own. */
     static final String TIMER = "timer";
+    /** Opens the app switcher. */
+    static final String APPS = "apps";
 
     /** One button: tap and hold are app packages or action words. hold is null when holding is the same as pressing. */
     public static final class Button {
@@ -86,10 +91,51 @@ public final class RemoteButtons {
 
     /** Runs a target that is this package's own; false for the rest. */
     public static boolean open(Context c, String target) {
+        if (APPS.equals(target)) {
+            c.startActivity(new Intent(c, M3Switcher.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return true;
+        }
         if (!TIMER.equals(target)) return false;
         SleepTimer.step(c);
         Toast.makeText(c, "Sleep timer: " + SleepTimer.status(), Toast.LENGTH_SHORT).show();
         return true;
+    }
+
+    /** Launcher settings: the button that opens the app switcher when pressed twice. Home is the same key on every TV;
+     *  the gear's code differs, and some TVs keep it to themselves outside Home. */
+    static final String DOUBLE = "switcher_double";
+    static final int DOUBLE_HOME = 0, DOUBLE_GEAR = 1, DOUBLE_OFF = 2;
+    private static int twice = -1;                    // -1 until first read
+
+    static int twice(Context c) {
+        if (twice < 0) twice = M3Data.optInt(c, DOUBLE, DOUBLE_HOME);
+        return twice;
+    }
+
+    static void setTwice(Context c, int v) {
+        M3Data.setOpt(c, DOUBLE, v);
+        twice = v;
+        HomeKeyService.reloadApps();
+    }
+
+    /** Whether this is the button to press twice. gear: the helper knows it as the TV's Settings button. */
+    public static boolean isTwice(Context c, KeyEvent e, boolean gear) {
+        int t = twice(c);
+        return t == DOUBLE_HOME ? e.getKeyCode() == KeyEvent.KEYCODE_HOME : t == DOUBLE_GEAR && gear;
+    }
+
+    /** Whether any button opens the app switcher, so that the helper keeps RecentApps. */
+    public static boolean opensSwitcher(Context c) { return twice(c) != DOUBLE_OFF || opens(all(c), APPS); }
+
+    /** From two presses of a button. home: that button was Home, so Home is what is on screen by now. */
+    public static void openSwitcher(Context c, boolean home) {
+        if (home) RecentApps.home();
+        open(c, APPS);
+    }
+
+    static boolean opens(List<Button> in, String target) {
+        for (Button b : in) if (target.equals(b.tap) || target.equals(b.hold)) return true;
+        return false;
     }
 
     // ---------------- for Launcher settings ----------------
@@ -134,13 +180,16 @@ public final class RemoteButtons {
     /** Forgets every button and the volume switch. */
     static void reset(Context c) {
         SharedPreferences p = c.getSharedPreferences(M3Data.PREFS, Context.MODE_PRIVATE);
-        p.edit().remove(KEY).remove(VOLUME).apply();
+        p.edit().remove(KEY).remove(VOLUME).remove(DOUBLE).apply();
         buttons = null;
+        twice = -1;
+        HomeKeyService.reloadApps();
     }
 
     private static void save(Context c, List<Button> list) {
         buttons = Collections.unmodifiableList(list);
         c.getSharedPreferences(M3Data.PREFS, Context.MODE_PRIVATE).edit().putString(KEY, format(list)).apply();
+        HomeKeyService.reloadApps();
     }
 
     static List<Button> with(List<Button> list, Button b) {

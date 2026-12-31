@@ -23,6 +23,8 @@ import android.view.ViewConfiguration;
 import android.view.accessibility.AccessibilityEvent;
 import android.widget.Toast;
 
+import com.gathin.tvhome.m3.DoublePress;
+import com.gathin.tvhome.m3.RecentApps;
 import com.gathin.tvhome.m3.RemoteButtons;
 
 import java.util.Collections;
@@ -92,6 +94,8 @@ public class HomeKeyService extends AccessibilityService {
     private Map<Integer, String> frontAppScancodes = Collections.emptyMap();
     /** power_on_home_always: Home at every power-on, not only over Live TV. */
     private boolean powerOnAlways;
+    /** M3 fork: a remote button opens the app switcher, so window changes also go to RecentApps. */
+    private boolean watchApps;
     /** power_on_home: re-arms after the screen turns on; null unless the key is on. */
     private BroadcastReceiver screenOnReceiver;
     /** Stops key filtering while a game controller is connected or after a volume change; null unless gamepad_passthrough or volume_pauses_filter, and key_filter, or before the unlock. */
@@ -224,6 +228,48 @@ public class HomeKeyService extends AccessibilityService {
         InputKeyService.reloadFilter();
     }
 
+    /** M3 fork: one count for both helpers, as each may get every press. */
+    private static final DoublePress TWICE = new DoublePress();
+    /** M3 fork: until then the stock home's redirects leave the app switcher alone (elapsedRealtime). */
+    private long switcherUntil;
+
+    /** M3 fork: InputKeyService's copy of a press that is being counted, so that it does nothing else with it. */
+    static boolean pressedTwice(KeyEvent event) {
+        HomeKeyService home = running;
+        if (home == null || home.unlockReceiver != null) return false;
+        int twice = TWICE.take(RemoteButtons.isTwice(home, event, home.isSettingsKey(event)), event);
+        if (twice == DoublePress.OPEN) home.openSwitcher(event.getKeyCode() == KeyEvent.KEYCODE_HOME);
+        return twice != DoublePress.NONE;
+    }
+
+    private void openSwitcher(boolean home) {
+        if (home && !stockHome.isEmpty()) {
+            // The first press is on its way to the stock launcher, and would be sent back over the switcher.
+            switcherUntil = SystemClock.elapsedRealtime() + 3000;
+            otherWindowSinceRedirect = true;
+            openHome();
+        }
+        RemoteButtons.openSwitcher(this, home);
+    }
+
+    /** M3 fork: a button was set to the app switcher, or the last one no longer is. Window changes are asked for only
+     *  while something here needs them. */
+    public static void reloadApps() {
+        HomeKeyService home = running;
+        if (home == null || home.unlockReceiver != null) return;
+        boolean watch = RemoteButtons.opensSwitcher(home);
+        if (watch == home.watchApps) return;
+        home.watchApps = watch;
+        if (!watch) RecentApps.clear();
+        AccessibilityServiceInfo info = home.getServiceInfo();
+        if (info == null) return;
+        if (watch) info.eventTypes |= AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
+        else if (home.stockHome.isEmpty() && home.powerOnLiveTv.isEmpty() && home.frontAppKeys.isEmpty()
+                && home.frontAppScancodes.isEmpty()) info.eventTypes &= ~AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
+        if (Config.load(home).keyFilter) info.flags |= AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS;   // as in loadConfig
+        home.setServiceInfo(info);
+    }
+
     /** stock_home_redirect: the launcher Home is taken from, and its home screens. */
     private void readStockHome(Config config) {
         stockHome.clear();
@@ -283,7 +329,8 @@ public class HomeKeyService extends AccessibilityService {
         }
         // home_key_service.xml subscribes to no events, so the redirects ask for window changes only when one is on.
         AccessibilityServiceInfo info = getServiceInfo();
-        if (info != null && (!stockHome.isEmpty() || !powerOnLiveTv.isEmpty() || watchFront)) {
+        watchApps = RemoteButtons.opensSwitcher(this);   // M3 fork
+        if (info != null && (!stockHome.isEmpty() || !powerOnLiveTv.isEmpty() || watchFront || watchApps)) {
             info.eventTypes |= AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED;
             // setServiceInfo() rewrites flags and drops the XML's flagRequestFilterKeyEvents, so a
             // key_filter build that also uses a window-watching redirect loses key filtering (gear/app
@@ -326,6 +373,12 @@ public class HomeKeyService extends AccessibilityService {
         if (consumeVolumeKeys && VolumeKeys.handle(this, event)) return true;
         // M3 fork: Launcher settings' Remote buttons, before anything a build or a theme maps.
         if (RemoteButtons.take(event)) return true;
+        // M3 fork: the app switcher, on two quick presses of Home or the Settings button. The first does its own work.
+        if (unlockReceiver == null) {
+            int twice = TWICE.take(RemoteButtons.isTwice(this, event, isSettingsKey(event)), event);
+            if (twice == DoublePress.OPEN) openSwitcher(event.getKeyCode() == KeyEvent.KEYCODE_HOME);
+            if (twice != DoublePress.NONE) return true;
+        }
         // unlockReceiver: before the first unlock after a start, the choices can't be read yet.
         RemoteButtons.Button own = unlockReceiver != null ? null : RemoteButtons.find(this, event);
         if (own != null) return RemoteKeys.handle(this, event, own.tap, own.hold);
@@ -391,6 +444,7 @@ public class HomeKeyService extends AccessibilityService {
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
+        if (watchApps) RecentApps.saw(this, event.getPackageName(), event.getClassName());   // M3 fork
         // app_keys "front:" entries: only activities count, so a toast or the volume bar doesn't change the app in front.
         if ((!frontAppKeys.isEmpty() || !frontAppScancodes.isEmpty())
                 && event.getPackageName() != null && event.getClassName() != null) {
@@ -493,6 +547,7 @@ public class HomeKeyService extends AccessibilityService {
      *  and before this launcher's window is active, and then no window event comes for it (Sony XR-55X90K). */
     private void redirectFromStockHome() {
         if (running != this) return; // the Home key's delayed post, after onDestroy
+        if (SystemClock.elapsedRealtime() < switcherUntil) return;   // M3 fork
         otherWindowSinceRedirect = false;
         rechecksLeft = REDIRECT_RECHECKS;
         openHome();

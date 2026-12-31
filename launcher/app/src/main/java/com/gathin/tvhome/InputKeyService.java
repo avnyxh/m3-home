@@ -85,6 +85,7 @@ public class InputKeyService extends AccessibilityService {
         if (consumeVolumeKeys && VolumeKeys.handle(this, event)) return true;
         // M3 fork: Launcher settings' Remote buttons, before anything a build or a theme maps.
         if (RemoteButtons.take(event)) return true;
+        if (HomeKeyService.pressedTwice(event)) return true;
         RemoteButtons.Button own = RemoteButtons.find(this, event);
         if (own != null) return RemoteKeys.handle(this, event, own.tap, own.hold);
         // A scancode entry is more specific than any keycode, so it goes first.

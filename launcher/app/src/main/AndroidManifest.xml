@@ -243,6 +243,14 @@
             android:launchMode="singleTop"
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar.Fullscreen" />
+        <!-- The app switcher, for a remote button set to it in Launcher settings. -->
+        <activity
+            android:name=".m3.M3Switcher"
+            android:exported="false"
+            android:taskAffinity=""
+            android:launchMode="singleTop"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar.Fullscreen" />
         <activity
             android:name=".m3.M3Setup"
             android:exported="false"
